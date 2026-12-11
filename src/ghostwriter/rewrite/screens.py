@@ -36,16 +36,11 @@ class RewriteConfigScreen(ModalScreen[RewriteOptions | None]):
             if self.defaults.target_language in self.config.target_languages
             else self.config.default_target_language
         )
-        agent_label = (
-            self.defaults.agent
-            if self.defaults.agent in {agent.label for agent in self.config.agents}
-            else self.config.default_agent.label
-        )
         with VerticalScroll(id="rewrite-config-dialog"):
             yield Label("TRANSLATE / TIDY", classes="dialog-title")
             yield Static(
-                "Choose Translate, Tidy, or both. Manage choices from Settings in the main window. "
-                "Attachments stay local.",
+                "Choose Translate, Tidy, or both. Both default to English. "
+                "Configure the model with API in the main window; edit prompts through Settings.",
                 classes="dialog-help",
             )
             with Horizontal(classes="checkbox-row"):
@@ -63,20 +58,15 @@ class RewriteConfigScreen(ModalScreen[RewriteOptions | None]):
                 )
             yield Label("Source language")
             yield Input(self.defaults.source_language, id="rewrite-source")
-            yield Label("Target language")
+            yield Label("Output language (both modes)")
             yield Select(
                 [(language, language) for language in self.config.target_languages],
                 value=target_language,
                 allow_blank=False,
                 id="rewrite-target",
             )
-            yield Label("Rewrite agent")
-            yield Select(
-                [(agent.label, agent.label) for agent in self.config.agents],
-                value=agent_label,
-                allow_blank=False,
-                id="rewrite-agent",
-            )
+            yield Label("Rewrite API model")
+            yield Static(self.config.api.model, id="rewrite-model", markup=False)
             with Horizontal(classes="dialog-actions"):
                 yield Button(
                     "Run",
@@ -105,20 +95,14 @@ class RewriteConfigScreen(ModalScreen[RewriteOptions | None]):
 
     def _start(self) -> None:
         target_value = self.query_one("#rewrite-target", Select).value
-        agent_value = self.query_one("#rewrite-agent", Select).value
         target_language = "" if target_value is Select.NULL else str(target_value)
-        agent_label = (
-            self.config.default_agent.label if agent_value is Select.NULL else str(agent_value)
-        )
-        agent = self.config.agent(agent_label)
         options = RewriteOptions(
             translate=self.query_one("#rewrite-translate", Checkbox).value,
             tidy=self.query_one("#rewrite-tidy", Checkbox).value,
             source_language=self.query_one("#rewrite-source", Input).value.strip(),
             target_language=target_language,
-            provider=agent.provider,
-            model=agent.model,
-            agent=agent.label,
+            api=self.config.api,
+            system_prompt=self.config.system_prompt,
             instructions=self.config.instructions,
             prompt=self.config.prompt,
         )
@@ -155,7 +139,7 @@ class RewriteReviewScreen(ModalScreen[ReviewDecision]):
         with Vertical(id="rewrite-review-dialog"):
             yield Label("REVIEW MODEL RESULT", classes="dialog-title")
             yield Static(
-                "Edit directly, accept it, or describe a revision while the same Pi RPC session remains alive.",
+                "Edit directly, accept it, or request a revision with this conversation's history.",
                 classes="dialog-help",
             )
             yield TextArea(self.text, id="rewrite-result", soft_wrap=True)

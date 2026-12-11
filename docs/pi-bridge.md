@@ -2,9 +2,9 @@
 
 This document contains the Pi-specific information needed to maintain Ghostwriter without access to Pi's full documentation.
 
-Ghostwriter is intentionally Pi-specific. The integration has two parts:
+Pi is Ghostwriter's currently implemented delivery integration. This bridge has two parts:
 
-- `src/ghostwriter/pi.py` discovers Pi sessions, serializes attachments using Pi syntax, and sends drafts.
+- `PiBridgeClient` in `src/ghostwriter/pi.py` discovers sessions; each `PiTarget` implements the shared target contract with Pi serialization and socket delivery.
 - `extensions/ghostwriter.ts` runs inside Pi, publishes session metadata, and replaces Pi's unsent editor text.
 
 ## How Pi loads the extension
@@ -107,6 +107,8 @@ Registry files are local discovery records, not a remote API. A representative r
 `startedAt` remains stable for sorting. `updatedAt` changes when session metadata is rewritten. `skills` is an additive, backward-compatible field; an older registry without it exposes an empty completion list. Writes use a temporary file followed by atomic rename.
 
 The extension derives `skills` from `pi.getCommands()` rather than scanning skill directories. This mirrors Pi's effective resource loading, project trust, settings, package resources, collision handling, and command descriptions. A deferred rewrite after `resources_discover` also captures skills contributed by extensions. Only names and descriptions cross the local registry boundary; `SKILL.md` contents and paths do not.
+
+Selection IDs use a `pi:` prefix to avoid collisions with other integrations. This UI identity does not change the wire protocol.
 
 `PiBridgeClient.discover_targets()` validates that the PID is alive and the socket exists. Invalid or stale registry records are removed. It removes a stale socket only when it is a Unix socket inside the expected user-specific socket directory and has the expected `pi-` prefix.
 
@@ -211,25 +213,13 @@ Ghostwriter always references the original path; it does not hash, copy, or syml
 - The extension never submits prompts.
 - Registry data contains local paths and model metadata, so it must not be copied to logs or remote services by default.
 
-## Rewrite RPC lifecycle
+## Rewrite is independent of Pi
 
-The rewrite child is separate from the visible TUI bridge. Ghostwriter starts `pi --mode rpc` with tools, extensions, skills, prompt templates, and project context disabled. Pi RPC is a persistent stdin/stdout protocol: keeping the subprocess alive is sufficient to keep its model runtime warm.
-
-Ghostwriter uses these documented RPC commands:
-
-| Command | Purpose |
-| --- | --- |
-| `get_state` | Confirm startup and remember Pi's default provider/model |
-| `new_session` | Clear conversation state between independent rewrite workflows |
-| `set_model` | Select the named agent from Ghostwriter's configuration |
-| `prompt` | Start a transform or review revision |
-| `get_last_assistant_text` | Retrieve the settled result |
-
-By default, Ghostwriter launches the process on demand and removes its private session directory after each rewrite workflow. Setting `rewrite.keepRpcWarm` to `true` prewarms one app-lifetime process; it requires a private persistent session directory because Pi's RPC session replacement API is used between workflows. All session files are deleted with that directory during normal Ghostwriter shutdown.
+Translation and rewriting use direct Chat Completions API requests with user-supplied credentials. They no longer start a Pi RPC child or use Pi's model catalogue, authentication, or session files. The local Pi editor bridge above is unchanged. See [`rewrite.md`](rewrite.md) for API configuration and conversation handling.
 
 ## Coordinated changes
 
-When changing the bridge or rewrite RPC integration:
+When changing the Pi bridge:
 
 1. update protocol constants and message fields in Python and TypeScript together;
 2. preserve request bounds and target validation;

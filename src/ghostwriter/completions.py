@@ -32,7 +32,7 @@ class SlashCompletion:
 
 
 SLASH_COMPLETIONS = (
-    SlashCompletion("skill", "Browse Skills available in the selected Pi session"),
+    SlashCompletion("skill", "Browse Skills available in the selected session"),
     SlashCompletion("prompt", "Browse Prompt templates"),
 )
 

@@ -1,44 +1,33 @@
 # Agent Reference
 
-This page gives coding agents a compact orientation to Ghostwriter. It is a reference document rather than an automatically loaded harness context file.
+Ghostwriter is a terminal input editor with direct API rewriting. Pi delivery is implemented; Antigravity is not. This page is a repository map, not automatically loaded harness context.
 
-Ghostwriter is a Pi-only terminal prompt composer: it composes locally, transforms through an isolated Pi RPC process when requested, and replaces—but never submits—the unsent editor text in a selected Pi TUI.
+## Code
 
-## Repository map
+- `app.py`: Textual UI and orchestration
+- `model.py`, `storage.py`, `config.py`: draft state, persistence, settings
+- `targets.py`: target/provider contracts; `pi.py`: current implementation
+- `rewrite/`: API client, prompts, attachment protection, review, key configuration
+- `files.py`, `system_search.py`, `completions.py`: bounded search and completions
+- `prompt_templates.py`, `prompt_screens.py`: reusable prompts
+- `extensions/ghostwriter.ts`: Pi registry and editor bridge
 
-- `src/ghostwriter/app.py`: Textual UI and interaction orchestration
-- `src/ghostwriter/completions.py`: inline completion grammar, slash routes, and name filtering
-- `src/ghostwriter/model.py`: persisted draft and attachment model
-- `src/ghostwriter/files.py`: project discovery, completion ranking, native picker, and text previews
-- `src/ghostwriter/prompt_templates.py`: simple Prompt metadata, references, and literal expansion
-- `src/ghostwriter/prompt_screens.py`: Prompt picker and explicit insert/expand actions
-- `src/ghostwriter/system_search.py`: bounded and cancellable operating-system file-index queries
-- `src/ghostwriter/pi.py`: Pi target discovery, serialization, and Unix-socket client
-- `src/ghostwriter/rewrite/`: isolated Pi RPC rewrite workflow and placeholder integrity
-- `extensions/ghostwriter.ts`: Pi extension, target registry, and editor injection server
-- `tests/`: Python behavior and protocol tests
-- `docs/architecture.md`: data flow and design rationale
-- `docs/pi-bridge.md`: self-contained Pi API and wire-protocol reference
+Paths above are under `src/ghostwriter/` unless stated otherwise. Read [architecture.md](architecture.md) for boundaries and [pi-bridge.md](pi-bridge.md) before changing Pi integration.
 
-## Verification
+## Verify
 
 ```bash
-./scripts/check   # TypeScript check, Ruff, and pytest
-./scripts/build   # Pi extension JavaScript plus Python wheel/sdist
+./scripts/check
+./scripts/build
 ```
 
-`./scripts/setup` performs a full local installation and changes the user's Pi settings. It is only needed when installation behavior is under test.
+Tests must not use real keys, modify user configuration, or contact live sessions. `./scripts/setup` changes user-level installation and Pi settings; it is not a test prerequisite.
 
-## Design constraints
+## Preserve
 
-Changes should retain these properties:
-
-- Injection replaces Pi's unsent editor text and never submits it.
-- The Python client and TypeScript extension use the same protocol version and validation rules.
-- Attachment display markers remain local UI state; Pi-specific paths are produced only during serialization.
-- Rewrite models receive opaque attachment placeholders, never local paths or attachment names.
-- Registry files and sockets remain user-only, bounded, and disposable after crashes.
-- Long-lived extension resources start on `session_start` and stop on `session_shutdown`.
-- Ghostwriter remains Pi-specific; a generic adapter layer is only useful when backed by a concrete requirement.
-
-Changes to Pi integration should also update `docs/pi-bridge.md`, which keeps the integration understandable without private harness documentation.
+- Delivery replaces unsent input, never submits it.
+- Rewrite APIs and delivery targets remain independent.
+- Attachment markers are protected before API calls; file contents stay local.
+- Failed/incomplete API results preserve the draft; history is workflow-local.
+- Long pasted prose falls back to text when path probing fails.
+- Keep documentation short; detailed contracts belong beside their implementation or in focused references.

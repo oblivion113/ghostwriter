@@ -11,7 +11,8 @@ Screen {
     color: #d7dbe2;
 }
 
-#settings-menu {
+#settings-menu,
+#api-settings {
     width: 12;
     min-width: 0;
     height: 1;
@@ -23,7 +24,9 @@ Screen {
 }
 
 #settings-menu:hover,
-#settings-menu:focus {
+#settings-menu:focus,
+#api-settings:hover,
+#api-settings:focus {
     background: $primary;
     color: $button-color-foreground;
 }
@@ -36,6 +39,7 @@ Screen {
 #editor-pane {
     width: 3fr;
     min-width: 56;
+    min-height: 12;
 }
 
 #prompt-region {
@@ -217,6 +221,7 @@ Footer {
     background: #171b21;
 }
 
+ApiSettingsScreen,
 PromptTemplateScreen,
 RewriteConfigScreen,
 RewriteReviewScreen {
@@ -224,6 +229,7 @@ RewriteReviewScreen {
     background: #05070aaa;
 }
 
+#api-settings-dialog,
 #prompt-template-dialog,
 #rewrite-config-dialog,
 #rewrite-review-dialog {
@@ -259,6 +265,7 @@ RewriteReviewScreen {
     margin: 1 0 0 0;
 }
 
+#api-settings-dialog,
 #rewrite-config-dialog {
     height: auto;
     max-height: 95%;

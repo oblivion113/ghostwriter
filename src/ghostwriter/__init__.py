@@ -11,7 +11,7 @@ __all__ = ["GhostwriterApp", "main"]
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="ghostwriter",
-        description="Compose rich drafts and replace the input box of a running Pi TUI.",
+        description="Compose and rewrite prompts for coding CLIs; optional Pi editor injection.",
     )
     parser.add_argument(
         "paths",

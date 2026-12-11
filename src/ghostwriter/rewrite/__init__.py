@@ -1,12 +1,12 @@
-from .pi_rpc import PiRpcError, PiRpcSession
+from .api import ChatSession, RewriteApiError
 from .placeholders import AttachmentProtector, PlaceholderIntegrityError
 from .service import RewriteOptions, RewriteSession
 
 __all__ = [
     "AttachmentProtector",
-    "PiRpcError",
-    "PiRpcSession",
+    "ChatSession",
     "PlaceholderIntegrityError",
+    "RewriteApiError",
     "RewriteOptions",
     "RewriteSession",
 ]

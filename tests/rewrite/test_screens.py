@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from ghostwriter.app import GhostwriterApp
-from ghostwriter.config import RewriteAgent, RewriteConfig
+from ghostwriter.config import RewriteApiConfig, RewriteConfig
 from ghostwriter.model import Draft
 from ghostwriter.rewrite.screens import RewriteConfigScreen
 from ghostwriter.rewrite.service import RewriteOptions
@@ -37,15 +37,13 @@ async def test_rewrite_config_keeps_compact_run_control_visible(tmp_path: Path) 
 
 
 @pytest.mark.asyncio
-async def test_rewrite_config_selects_configured_language_and_agent(tmp_path: Path) -> None:
+async def test_rewrite_config_selects_language_and_uses_configured_api(tmp_path: Path) -> None:
     app = GhostwriterApp()
     app.draft = Draft(text="Rewrite me")
     app.store = DraftStore(tmp_path / "draft.json")
     config = RewriteConfig(
-        agents=(
-            RewriteAgent(),
-            RewriteAgent("anthropic", "claude-haiku"),
-        ),
+        api=RewriteApiConfig(model="custom-model", api_key_env="CUSTOM_KEY"),
+        system_prompt="Custom transformation instructions",
         target_languages=("English", "French"),
     )
 
@@ -55,15 +53,14 @@ async def test_rewrite_config_selects_configured_language_and_agent(tmp_path: Pa
         app.push_screen(screen, callback=results.append)
         await pilot.pause()
         screen.query_one("#rewrite-target").value = "French"
-        screen.query_one("#rewrite-agent").value = "anthropic/claude-haiku"
+        assert "custom-model" in str(screen.query_one("#rewrite-model").render())
         screen._start()
         await pilot.pause()
 
         assert results[0] is not None
         assert results[0].target_language == "French"
-        assert results[0].agent == "anthropic/claude-haiku"
-        assert results[0].provider == "anthropic"
-        assert results[0].model == "claude-haiku"
+        assert results[0].api == config.api
+        assert results[0].system_prompt == config.system_prompt
 
 
 @pytest.mark.asyncio

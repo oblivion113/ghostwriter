@@ -10,6 +10,7 @@ from ghostwriter.config import (
     DEFAULT_REWRITE_PROMPT,
     ConfigStore,
     GhostwriterConfig,
+    RewriteApiConfig,
     open_config_file,
 )
 
@@ -29,11 +30,12 @@ def test_config_store_creates_editable_defaults(tmp_path: Path) -> None:
     assert "node_modules" in config.file_search.skipped_directories
     assert "promptTemplates" in path.read_text(encoding="utf-8")
     assert "fileSearch" in path.read_text(encoding="utf-8")
-    assert not config.rewrite.keep_rpc_warm
-    assert config.rewrite.default_agent.provider == "agent-plan"
-    assert config.rewrite.default_agent.model == "ark-code-latest"
+    assert config.rewrite.api.base_url == "https://api.deepseek.com"
+    assert config.rewrite.api.model == "deepseek-flash"
+    assert config.rewrite.api.api_key_env == "GHOSTWRITER_API_KEY"
+    assert config.rewrite.system_prompt
     assert config.rewrite.instructions == ""
-    assert "name" not in path.read_text(encoding="utf-8")
+    assert "agents" not in json.loads(path.read_text(encoding="utf-8"))["rewrite"]
     assert "{text}" in config.rewrite.prompt
 
 
@@ -51,7 +53,7 @@ def test_existing_config_is_updated_with_prompt_template_directory(
     assert prompt_directory.is_dir()
 
 
-def test_config_loads_agents_languages_and_custom_prompt(tmp_path: Path) -> None:
+def test_config_loads_api_languages_and_custom_prompt(tmp_path: Path) -> None:
     path = tmp_path / "config.json"
     path.write_text(
         json.dumps(
@@ -68,13 +70,13 @@ def test_config_loads_agents_languages_and_custom_prompt(tmp_path: Path) -> None
                     "fzfOptions": ["--exact"],
                 },
                 "rewrite": {
-                    "keepRpcWarm": True,
-                    "agents": [
-                        {
-                            "provider": "anthropic",
-                            "model": "claude-haiku",
-                        }
-                    ],
+                    "api": {
+                        "baseUrl": "https://example.com/v1",
+                        "model": "custom-model",
+                        "apiKeyEnv": "CUSTOM_KEY",
+                        "maxOutputTokens": 4096,
+                    },
+                    "systemPrompt": "Custom system prompt",
                     "targetLanguages": ["English", "French"],
                     "defaultTargetLanguage": "French",
                     "instructions": "Use a direct tone.",
@@ -94,13 +96,14 @@ def test_config_loads_agents_languages_and_custom_prompt(tmp_path: Path) -> None
     assert config.file_search.path_display == "full"
     assert config.file_search.fzf_options == ("--exact",)
     assert config.file_search.ignore_files[0].is_absolute()
-    assert config.rewrite.keep_rpc_warm
-    assert config.rewrite.default_agent.label == "anthropic/claude-haiku"
+    assert config.rewrite.api.model == "custom-model"
+    assert config.rewrite.api.max_output_tokens == 4096
+    assert config.rewrite.system_prompt == "Custom system prompt"
     assert config.rewrite.default_target_language == "French"
     assert config.rewrite.instructions == "Use a direct tone."
 
 
-def test_legacy_named_default_agent_is_migrated_to_first_provider_model() -> None:
+def test_legacy_pi_settings_are_replaced_with_direct_api_defaults() -> None:
     config = GhostwriterConfig.from_dict(
         {
             "version": 1,
@@ -115,10 +118,12 @@ def test_legacy_named_default_agent_is_migrated_to_first_provider_model() -> Non
         }
     )
 
-    assert config.rewrite.default_agent.label == "agent-plan/ark-code-latest"
+    assert config.rewrite.api == RewriteApiConfig()
     serialized = config.to_dict()["rewrite"]
     assert "defaultAgent" not in serialized
-    assert all("name" not in agent for agent in serialized["agents"])
+    assert "agents" not in serialized
+    assert "keepRpcWarm" not in serialized
+    assert serialized["targetLanguages"] == ["English"]
 
 
 def test_config_rejects_invalid_prompt_template_directory() -> None:
@@ -192,3 +197,48 @@ def test_invalid_config_is_quarantined_and_replaced(tmp_path: Path) -> None:
 
     assert config.rewrite.prompt == DEFAULT_REWRITE_PROMPT
     assert store.recovered_path in list(tmp_path.glob("config.broken-*.json"))
+
+
+def test_legacy_config_is_backed_up_before_api_migration(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    original = json.dumps({"rewrite": {"keepRpcWarm": True, "instructions": "Be concise"}})
+    path.write_text(original)
+    config = ConfigStore(path).load()
+    assert path.with_suffix(".pre-api.json").read_text() == original
+    assert config.rewrite.instructions == "Be concise"
+    assert json.loads(path.read_text())["rewrite"]["api"]["model"] == "deepseek-flash"
+    ConfigStore(path).load()
+    assert path.with_suffix(".pre-api.json").read_text() == original
+    assert path.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("api", [
+    {"baseUrl": "not a URL"}, {"baseUrl": "http://example.com"},
+    {"baseUrl": "https://example.com:invalid"}, {"baseUrl": "https://example.com:99999"},
+    {"baseUrl": "https://exa mple.com"},
+    {"baseUrl": "https://user:secret@example.com"}, {"baseUrl": "https://example.com?key=x"},
+    {"model": ""}, {"apiKey": None}, {"apiKey": "key\nvalue"},
+    {"timeoutSeconds": -1}, {"timeoutSeconds": True}, {"timeoutSeconds": float("nan")},
+    {"maxOutputTokens": 0}, {"maxOutputTokens": 1.5}, {"maxOutputTokens": True},
+])
+def test_api_config_rejects_invalid_values(api: dict) -> None:
+    with pytest.raises((TypeError, ValueError)):
+        RewriteApiConfig.from_dict(api)
+
+
+def test_legacy_environment_variable_is_migrated_without_reading_it(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"rewrite": {"api": {"apiKeyEnv": "DEEPSEEK_API_KEY"}}}))
+    config = ConfigStore(path).load()
+    assert config.rewrite.api.api_key_env == "GHOSTWRITER_API_KEY"
+    assert config.rewrite.api.api_key == ""
+    assert "DEEPSEEK_API_KEY" not in path.read_text()
+
+
+def test_api_config_round_trip_and_secret_repr() -> None:
+    config = RewriteApiConfig.from_dict({
+        "baseUrl": "http://localhost:8080/v1/", "apiKey": "test-secret",
+    })
+    assert config.base_url == "http://localhost:8080/v1"
+    assert "test-secret" not in repr(config)
+    assert RewriteApiConfig.from_dict(config.to_dict()) == config

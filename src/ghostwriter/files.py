@@ -80,17 +80,32 @@ def parse_paths(value: str) -> list[Path]:
     return paths
 
 
-def existing_paths(value: str) -> list[Path]:
-    paths = parse_paths(value)
-    if paths and all(path.is_file() or path.is_dir() for path in paths):
-        return paths
+def _is_attachable_path(path: Path) -> bool:
+    try:
+        mode = path.stat().st_mode
+    except (OSError, ValueError):
+        # Pasted prose may exceed filesystem limits or contain invalid path characters.
+        return False
+    return stat.S_ISREG(mode) or stat.S_ISDIR(mode)
 
-    # Some terminals paste an unescaped path containing spaces.
-    whole = value.strip()
-    if whole.startswith("file://"):
-        whole = unquote(urlparse(whole).path)
-    whole_path = Path(whole).expanduser()
-    return [whole_path] if whole_path.is_file() or whole_path.is_dir() else []
+
+def existing_paths(value: str) -> list[Path]:
+    """Recognize pasted paths without rejecting ordinary text of any length."""
+    if not value.strip() or "\0" in value:
+        return []
+    try:
+        paths = parse_paths(value)
+        if paths and all(_is_attachable_path(path) for path in paths):
+            return paths
+
+        # Some terminals paste an unescaped path containing spaces.
+        whole = value.strip()
+        if whole.startswith("file://"):
+            whole = unquote(urlparse(whole).path)
+        whole_path = Path(whole).expanduser()
+        return [whole_path] if _is_attachable_path(whole_path) else []
+    except (OSError, RuntimeError, ValueError):
+        return []
 
 
 def choose_native_paths() -> list[Path]:

@@ -17,7 +17,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.document._document_navigator import DocumentNavigator
 from textual.events import Resize
 from textual.message import Message
-from textual.screen import Screen
+from textual.screen import ModalScreen, Screen
 from textual.theme import Theme, ThemeProvider
 from textual.timer import Timer
 from textual.widgets import (
@@ -48,6 +48,7 @@ from .config import (
     UI_THEMES,
     ConfigStore,
     FileSearchConfig,
+    RewriteApiConfig,
     RewriteConfig,
     UIConfig,
     open_config_file,
@@ -69,7 +70,7 @@ from .model import (
     format_attachment_editor_path,
     refresh_attachment_editor_paths,
 )
-from .pi import PiBridgeClient, PiSkill, PiTarget
+from .pi import PiBridgeClient
 from .prompt_screens import PromptTemplateScreen
 from .prompt_templates import (
     PROMPT_REFERENCE_PATTERN,
@@ -78,14 +79,15 @@ from .prompt_templates import (
     load_prompt_templates,
 )
 from .rewrite import (
-    PiRpcError,
-    PiRpcSession,
     PlaceholderIntegrityError,
+    RewriteApiError,
     RewriteOptions,
     RewriteSession,
 )
 from .rewrite.screens import RewriteConfigScreen, RewriteReviewScreen
+from .rewrite.settings import ApiSettingsScreen
 from .storage import DraftStore, clear_legacy_image_cache
+from .targets import Skill, Target, TargetProvider
 from .wrapping import NaturalWrappedDocument
 
 SKILL_TOKEN_PATTERN = re.compile(r"(?<!\S)/skill:[a-z0-9-]+(?=$|\s)")
@@ -217,16 +219,17 @@ class CurrentThemeProvider(ThemeProvider):
 class GhostwriterApp(App[None]):
     TITLE = ""
     SUB_TITLE = ""
-    NO_TARGET_ID = "__no-active-pi-session__"
-    NO_TARGET_LABEL = "No active Pi session"
+    NO_TARGET_ID = "__no-active-session__"
+    NO_TARGET_LABEL = "No active session"
     CSS_PATH = "ghostwriter.tcss"
     COMFORTABLE_THEMES = frozenset(UI_THEMES)
 
     BINDINGS: ClassVar[list[Binding]] = [
-        Binding("ctrl+enter", "inject", "Inject into Pi", priority=True),
+        Binding("ctrl+enter", "inject", "Inject into target", priority=True),
         Binding("ctrl+o", "choose_file", "Attach files"),
         Binding("ctrl+r", "refresh_targets", "Refresh targets and files"),
         Binding("ctrl+s", "save", "Save draft"),
+        Binding("f2", "configure_api", "API settings"),
         Binding("f3", "expand_prompts", "Expand Prompt references"),
         Binding("f4", "rewrite", "Translate / tidy"),
         Binding("ctrl+q", "quit", "Quit"),
@@ -237,6 +240,7 @@ class GhostwriterApp(App[None]):
         initial_paths: list[Path] | None = None,
         *,
         config_store: ConfigStore | None = None,
+        target_providers: Sequence[TargetProvider] | None = None,
     ) -> None:
         super().__init__()
         for theme_name in set(self.available_themes) - self.COMFORTABLE_THEMES:
@@ -246,23 +250,22 @@ class GhostwriterApp(App[None]):
         self.draft = self.store.load()
         self.config = self.config_store.load()
         self.theme = self.config.ui.theme
-        self.pi = PiBridgeClient()
-        self.targets: dict[str, PiTarget] = {}
+        self.target_providers = (
+            tuple(target_providers) if target_providers is not None else (PiBridgeClient(),)
+        )
+        self.targets: dict[str, Target] = {}
         self.selected_target_id: str | None = None
         self.selected_attachment_id: str | None = None
         self.initial_paths = initial_paths or []
         self._prompt_editor: TextArea | None = None
         rewrite_config = self.config.rewrite
-        default_agent = rewrite_config.default_agent
         self.rewrite_defaults = RewriteOptions(
             target_language=rewrite_config.default_target_language,
-            provider=default_agent.provider,
-            model=default_agent.model,
-            agent=default_agent.label,
+            api=rewrite_config.api,
+            system_prompt=rewrite_config.system_prompt,
             instructions=rewrite_config.instructions,
             prompt=rewrite_config.prompt,
         )
-        self.rewrite_rpc = PiRpcSession()
         self.prompt_templates = load_prompt_templates(
             self.config.prompt_templates.directory
         )
@@ -277,8 +280,18 @@ class GhostwriterApp(App[None]):
         self._vertical_split = 0.52
         self._prompt_split = 0.8
 
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
+        if action == "inject":
+            return not isinstance(self.screen, ModalScreen)
+        return True
+
     def get_system_commands(self, screen: Screen) -> Iterable[SystemCommand]:
         """Keep Textual's useful commands and add Ghostwriter configuration actions."""
+        yield SystemCommand(
+            "Configure rewrite API",
+            "Set the API key, base URL, and model",
+            self.action_configure_api,
+        )
         yield SystemCommand(
             "Open config",
             "Open Ghostwriter's configuration file in the default editor",
@@ -310,6 +323,10 @@ class GhostwriterApp(App[None]):
                 id="settings-menu",
                 compact=True,
                 flat=True,
+            )
+            yield Button(
+                "API", id="api-settings", compact=True, flat=True,
+                tooltip="Configure rewrite API key, URL, and model (F2)",
             )
         with Horizontal(id="workspace"):
             with Vertical(id="editor-pane"):
@@ -347,7 +364,7 @@ class GhostwriterApp(App[None]):
                         classes="tool-button primary-action",
                         compact=True,
                         flat=True,
-                        tooltip="Inject into Pi (Ctrl+Enter)",
+                        tooltip="Replace the target's unsent input (Ctrl+Enter)",
                     )
                     yield Button(
                         "Rewrite",
@@ -365,9 +382,17 @@ class GhostwriterApp(App[None]):
                         flat=True,
                         tooltip="Save draft (Ctrl+S)",
                     )
+                    yield Button(
+                        "Clear",
+                        id="clear",
+                        classes="tool-button",
+                        compact=True,
+                        flat=True,
+                        tooltip="Clear all input and attachment references (files stay on disk)",
+                    )
             yield DragHandle(id="width-handle")
             with VerticalScroll(id="side-pane"):
-                yield Label("PI TARGET", classes="section-title")
+                yield Label("TARGET SESSION", classes="section-title")
                 with Horizontal(id="target-row"):
                     yield Select(
                         [(self.NO_TARGET_LABEL, self.NO_TARGET_ID)],
@@ -383,7 +408,7 @@ class GhostwriterApp(App[None]):
                         classes="tool-button icon-button",
                         compact=True,
                         flat=True,
-                        tooltip="Refresh Pi targets, Skills, and files (Ctrl+R)",
+                        tooltip="Refresh target sessions, Skills, and files (Ctrl+R)",
                     )
                 yield Label("ATTACHMENTS", classes="section-title")
                 yield DataTable(id="attachments", cursor_type="row")
@@ -439,8 +464,6 @@ class GhostwriterApp(App[None]):
         self.action_refresh_targets()
         if not self.is_headless:
             self.run_worker(self._clear_legacy_image_cache(), group="cache-cleanup")
-        if self.config.rewrite.keep_rpc_warm and not self.is_headless:
-            self.run_worker(self._warm_rewrite_rpc(), exclusive=True, group="rewrite-warmup")
         for path in self.initial_paths:
             try:
                 self._add_attachment(path)
@@ -451,16 +474,9 @@ class GhostwriterApp(App[None]):
     async def on_unmount(self) -> None:
         self._capture_text()
         self.store.save(self.draft)
-        await self.rewrite_rpc.close()
 
     async def _clear_legacy_image_cache(self) -> None:
         await asyncio.to_thread(clear_legacy_image_cache)
-
-    async def _warm_rewrite_rpc(self) -> None:
-        try:
-            await self.rewrite_rpc.start()
-        except (OSError, PiRpcError, TimeoutError) as error:
-            self.notify(f"Rewrite RPC warm-up failed: {error}", severity="warning")
 
     def _open_config(self) -> None:
         open_config_file(self.config_store.path)
@@ -479,6 +495,22 @@ class GhostwriterApp(App[None]):
         else:
             self.notify("Config opened. Save it, then choose Refresh.")
 
+    def action_configure_api(self) -> None:
+        try:
+            api = self.config_store.reload().rewrite.api
+        except (OSError, TypeError, ValueError) as error:
+            self.notify(f"Could not read API settings: {error}", severity="error")
+            return
+        self.push_screen(ApiSettingsScreen(api, self._save_api_settings))
+
+    def _save_api_settings(self, api: RewriteApiConfig) -> None:
+        current = self.config_store.reload()
+        updated = replace(current, rewrite=replace(current.rewrite, api=api))
+        self.config_store.save(updated)
+        self.config = updated
+        self.rewrite_defaults = replace(self.rewrite_defaults, api=api)
+        self.notify("API settings saved")
+
     def _refresh_application(self) -> None:
         self._reload_config()
         self.action_refresh_targets()
@@ -490,19 +522,14 @@ class GhostwriterApp(App[None]):
         except (OSError, TypeError, ValueError) as error:
             self.notify(f"Could not refresh: {error}", severity="error")
         else:
-            self.notify("Config, Pi targets, Prompts, Skills, and file search refreshed")
+            self.notify("Config, targets, Prompts, Skills, and file search refreshed")
 
     def _reload_config(self) -> RewriteConfig:
-        previous_rewrite = self.config.rewrite
         previous_file_search = self.config.file_search
         config = self.config_store.reload()
         self.config = config
         rewrite = config.rewrite
         current = self.rewrite_defaults
-        agent_labels = {agent.label for agent in rewrite.agents}
-        agent = rewrite.agent(
-            current.agent if current.agent in agent_labels else rewrite.default_agent.label
-        )
         target_language = (
             current.target_language
             if current.target_language in rewrite.target_languages
@@ -513,9 +540,8 @@ class GhostwriterApp(App[None]):
             tidy=current.tidy,
             source_language=current.source_language,
             target_language=target_language,
-            provider=agent.provider,
-            model=agent.model,
-            agent=agent.label,
+            api=rewrite.api,
+            system_prompt=rewrite.system_prompt,
             instructions=rewrite.instructions,
             prompt=rewrite.prompt,
         )
@@ -528,8 +554,6 @@ class GhostwriterApp(App[None]):
         if self.theme != config.ui.theme:
             self.theme = config.ui.theme
         self._refresh_attachment_markers()
-        if rewrite.keep_rpc_warm and not previous_rewrite.keep_rpc_warm and not self.is_headless:
-            self.run_worker(self._warm_rewrite_rpc(), exclusive=True, group="rewrite-warmup")
         return rewrite
 
     def _persist_theme(self, theme: Theme) -> None:
@@ -964,7 +988,7 @@ class GhostwriterApp(App[None]):
             return
         candidate = self._completion_candidates[index]
         context = self._completion_context("skill")
-        if context is None or not isinstance(candidate, PiSkill):
+        if context is None or not isinstance(candidate, Skill):
             self._hide_completions()
             return
         start, end = context.start, context.end
@@ -1091,7 +1115,7 @@ class GhostwriterApp(App[None]):
             side.styles.width = "1fr"
             side.styles.height = "1fr"
 
-    def _selected_target(self) -> PiTarget | None:
+    def _selected_target(self) -> Target | None:
         if self.selected_target_id is None:
             return None
         return self.targets.get(self.selected_target_id)
@@ -1100,14 +1124,14 @@ class GhostwriterApp(App[None]):
         target = self._selected_target()
         if target is None:
             self.notify(
-                "No active Pi session is available. Start Pi with the Ghostwriter extension loaded.",
+                "No active target is available. Start a supported tool with its Ghostwriter integration.",
                 severity="warning",
             )
             return
 
         self._capture_text()
         try:
-            serialized = self.pi.serialize(self.draft, target)
+            serialized = target.serialize(self.draft)
         except (OSError, ValueError) as error:
             self.notify(str(error), severity="error")
             return
@@ -1119,8 +1143,7 @@ class GhostwriterApp(App[None]):
         self.store.save(self.draft)
         self._set_status(f"Injecting revision {self.draft.revision}…")
         try:
-            response = await self.pi.inject(
-                target,
+            response = await target.inject(
                 text=serialized,
                 draft_id=self.draft.id,
                 revision=self.draft.revision,
@@ -1132,8 +1155,9 @@ class GhostwriterApp(App[None]):
             return
 
         digest = str(response.get("sha256", ""))[:8]
-        self._set_status(f"Injected revision {self.draft.revision} · {digest}")
-        self.notify("Pi's input box was replaced. Review and submit it in Pi.")
+        suffix = f" · {digest}" if digest else ""
+        self._set_status(f"Injected revision {self.draft.revision}{suffix}")
+        self.notify(f"{target.integration_name}'s input was replaced. Review and submit it there.")
 
     def action_inject(self) -> None:
         self.run_worker(self._inject(), exclusive=True, group="inject")
@@ -1149,6 +1173,8 @@ class GhostwriterApp(App[None]):
         self._process_prompt_templates()
 
     def action_rewrite(self) -> None:
+        if any(worker.group == "rewrite" for worker in self.workers):
+            return
         self.run_worker(self._rewrite(), exclusive=True, group="rewrite")
 
     async def _rewrite(self) -> None:
@@ -1170,11 +1196,10 @@ class GhostwriterApp(App[None]):
 
         button = self.query_one("#rewrite", Button)
         button.disabled = True
-        session = RewriteSession(self.draft, options, rpc=self.rewrite_rpc)
+        session: RewriteSession | None = None
         try:
-            self._set_status(f"Preparing {options.agent}…")
-            await self.rewrite_rpc.prepare(provider=options.provider, model=options.model)
-            self._set_status(f"Transforming with {options.agent}…")
+            session = RewriteSession(self.draft, options)
+            self._set_status(f"Transforming with {options.api.model}…")
             candidate = await session.transform(self.draft.text)
             while True:
                 decision = await self.push_screen_wait(RewriteReviewScreen(candidate))
@@ -1193,22 +1218,21 @@ class GhostwriterApp(App[None]):
                     self.draft.text = decision.text
                     self.store.save(self.draft)
                     self._set_status("Translated / tidied result accepted")
-                    self.notify("The transformed draft is back in Ghostwriter. It was not sent to Pi's editor.")
+                    self.notify("The transformed draft is back in Ghostwriter. It was not sent to a target.")
                     return
 
-                self._set_status("Applying revision feedback in the same RPC session…")
+                self._set_status("Applying revision feedback with conversation history…")
                 try:
                     candidate = await session.revise(decision.text, decision.feedback)
-                except PlaceholderIntegrityError as error:
+                except (RewriteApiError, PlaceholderIntegrityError) as error:
                     self.notify(str(error), severity="error")
                     candidate = decision.text
-        except (OSError, PiRpcError, PlaceholderIntegrityError, TimeoutError, ValueError) as error:
+        except (OSError, RewriteApiError, PlaceholderIntegrityError, TimeoutError, ValueError) as error:
             self._set_status("Translation / tidy failed")
             self.notify(str(error), severity="error")
         finally:
-            await session.close()
-            if not self.config.rewrite.keep_rpc_warm:
-                await self.rewrite_rpc.close()
+            if session is not None:
+                await session.close()
             button.disabled = False
 
     def action_choose_file(self) -> None:
@@ -1223,8 +1247,13 @@ class GhostwriterApp(App[None]):
         self._system_completion_cache.clear()
         target_select = self.query_one("#target", Select)
         previous = self.selected_target_id
-        found = self.pi.discover_targets()
-        self.targets = {target.selection_id: target for target in found}
+        self.targets = {}
+        for provider in self.target_providers:
+            try:
+                found = provider.discover_targets()
+                self.targets.update((target.selection_id, target) for target in found)
+            except (OSError, ValueError) as error:
+                self.notify(f"Target discovery failed: {error}", severity="warning")
         options = (
             [
                 (target.summary, selection_id)
@@ -1245,12 +1274,26 @@ class GhostwriterApp(App[None]):
             target_select.disabled = True
             self.selected_target_id = None
         count = len(self.targets)
-        self._set_status(f"Found {count} Pi target{'s' if count != 1 else ''}")
+        self._set_status(f"Found {count} target session{'s' if count != 1 else ''}")
         self._refresh_attachment_markers()
         self._update_completions()
 
     def action_save(self) -> None:
         self._save()
+
+    def action_clear(self) -> None:
+        self._cancel_system_completion_search()
+        self._hide_completions()
+        editor = self.query_one("#prompt-editor", TextArea)
+        editor.clear()
+        self.draft.text = ""
+        self.draft.attachments.clear()
+        self.selected_attachment_id = None
+        self._refresh_attachment_table()
+        self._reset_attachment_preview()
+        self.store.save(self.draft)
+        editor.focus()
+        self._set_status("Input cleared; files on disk are unchanged")
 
     @on(DragHandle.Dragged)
     def divider_dragged(self, event: DragHandle.Dragged) -> None:
@@ -1311,6 +1354,8 @@ class GhostwriterApp(App[None]):
         match event.button.id:
             case "settings-menu":
                 self.action_command_palette()
+            case "api-settings":
+                self.action_configure_api()
             case "add-attachment":
                 self._open_file_picker()
             case "prompts":
@@ -1321,6 +1366,8 @@ class GhostwriterApp(App[None]):
                 self.action_rewrite()
             case "save":
                 self.action_save()
+            case "clear":
+                self.action_clear()
             case "refresh-targets":
                 self.action_refresh_targets()
             case "remove-attachment":

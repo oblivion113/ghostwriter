@@ -6,26 +6,18 @@ import os
 import stat
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from .model import Draft
+from .targets import Skill as PiSkill
 
 DEFAULT_RUNTIME_DIR = Path.home() / ".pi" / "agent" / "run" / "ghostwriter"
 MAX_DRAFT_BYTES = 4 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
-class PiSkill:
-    name: str
-    description: str = ""
-
-    @property
-    def token(self) -> str:
-        return f"/skill:{self.name}"
-
-
-@dataclass(frozen=True, slots=True)
 class PiTarget:
+    integration_name: ClassVar[str] = "Pi"
     pid: int
     session_id: str
     cwd: Path
@@ -39,7 +31,7 @@ class PiTarget:
 
     @property
     def selection_id(self) -> str:
-        return str(self.socket_path)
+        return f"pi:{self.socket_path}"
 
     @property
     def model_name(self) -> str:
@@ -62,7 +54,7 @@ class PiTarget:
         except ValueError:
             directory = str(self.cwd)
         thinking = f":{self.thinking_level}" if self.thinking_level else ""
-        return f"{identity} · {self.model_name}{thinking} · {self.session_id[:6]} · {directory}"
+        return f"Pi · {identity} · {self.model_name}{thinking} · {self.session_id[:6]} · {directory}"
 
     @property
     def details(self) -> str:
@@ -78,6 +70,41 @@ class PiTarget:
             f"Model      {self.model_name}{thinking}\n"
             f"Process    PID {self.pid}"
         )
+
+    def serialize(self, draft: Draft) -> str:
+        return serialize_draft(draft, self.cwd)
+
+    async def inject(self, *, text: str, draft_id: str, revision: int) -> dict[str, Any]:
+        message = {
+            "version": 1,
+            "target": {"sessionId": self.session_id, "cwd": str(self.cwd)},
+            "draftId": draft_id,
+            "revision": revision,
+            "text": text,
+        }
+        payload = json.dumps(message, ensure_ascii=False).encode("utf-8") + b"\n"
+        if len(payload) > MAX_DRAFT_BYTES:
+            raise ValueError(f"Serialized draft exceeds {MAX_DRAFT_BYTES // (1024 * 1024)} MiB")
+
+        async def exchange() -> dict[str, Any]:
+            reader, writer = await asyncio.open_unix_connection(self.socket_path)
+            try:
+                writer.write(payload)
+                await writer.drain()
+                response_line = await reader.readline()
+                if not response_line:
+                    raise ConnectionError("Pi bridge closed without acknowledging the draft")
+                response = json.loads(response_line)
+                if not isinstance(response, dict):
+                    raise ConnectionError("Pi bridge returned an invalid response")
+                if response.get("ok") is not True:
+                    raise ConnectionError(str(response.get("error") or "Pi bridge rejected the draft"))
+                return response
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        return await asyncio.wait_for(exchange(), timeout=3.0)
 
 
 def _display_path(path: Path, cwd: Path) -> str:
@@ -204,46 +231,3 @@ class PiBridgeClient:
                     pass
 
         return sorted(targets, key=lambda target: target.started_at, reverse=True)
-
-    @staticmethod
-    def serialize(draft: Draft, target: PiTarget) -> str:
-        return serialize_draft(draft, target.cwd)
-
-    async def inject(
-        self,
-        target: PiTarget,
-        *,
-        text: str,
-        draft_id: str,
-        revision: int,
-    ) -> dict[str, Any]:
-        message = {
-            "version": 1,
-            "target": {"sessionId": target.session_id, "cwd": str(target.cwd)},
-            "draftId": draft_id,
-            "revision": revision,
-            "text": text,
-        }
-        payload = json.dumps(message, ensure_ascii=False).encode("utf-8") + b"\n"
-        if len(payload) > MAX_DRAFT_BYTES:
-            raise ValueError(f"Serialized draft exceeds {MAX_DRAFT_BYTES // (1024 * 1024)} MiB")
-
-        async def exchange() -> dict[str, Any]:
-            reader, writer = await asyncio.open_unix_connection(target.socket_path)
-            try:
-                writer.write(payload)
-                await writer.drain()
-                response_line = await reader.readline()
-                if not response_line:
-                    raise ConnectionError("Pi bridge closed without acknowledging the draft")
-                response = json.loads(response_line)
-                if not isinstance(response, dict):
-                    raise ConnectionError("Pi bridge returned an invalid response")
-                if response.get("ok") is not True:
-                    raise ConnectionError(str(response.get("error") or "Pi bridge rejected the draft"))
-                return response
-            finally:
-                writer.close()
-                await writer.wait_closed()
-
-        return await asyncio.wait_for(exchange(), timeout=3.0)

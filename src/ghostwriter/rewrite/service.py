@@ -1,11 +1,16 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from ghostwriter.config import DEFAULT_REWRITE_PROMPT, validate_prompt_template
+from ghostwriter.config import (
+    DEFAULT_REWRITE_PROMPT,
+    DEFAULT_REWRITE_SYSTEM_PROMPT,
+    RewriteApiConfig,
+    validate_prompt_template,
+)
 from ghostwriter.model import Draft
 
-from .pi_rpc import PiRpcSession
+from .api import ChatSession, RewriteClient
 from .placeholders import AttachmentProtector, PlaceholderIntegrityError
 
 
@@ -15,17 +20,16 @@ class RewriteOptions:
     tidy: bool = True
     source_language: str = "auto-detect"
     target_language: str = "English"
-    provider: str = ""
-    model: str = ""
-    agent: str = "agent-plan/ark-code-latest"
+    api: RewriteApiConfig = field(default_factory=RewriteApiConfig)
+    system_prompt: str = DEFAULT_REWRITE_SYSTEM_PROMPT
     instructions: str = ""
     prompt: str = DEFAULT_REWRITE_PROMPT
 
     def validate(self) -> None:
         if not self.translate and not self.tidy:
             raise ValueError("Enable translation, tidying, or both")
-        if self.translate and not self.target_language.strip():
-            raise ValueError("A target language is required for translation")
+        if not self.target_language.strip():
+            raise ValueError("An output language is required")
         validate_prompt_template(self.prompt)
 
 
@@ -35,13 +39,12 @@ class RewriteSession:
         draft: Draft,
         options: RewriteOptions,
         *,
-        rpc: PiRpcSession | None = None,
+        client: RewriteClient | None = None,
     ) -> None:
         options.validate()
         self.options = options
         self.protector = AttachmentProtector(draft.text, draft.attachments)
-        self.rpc = rpc or PiRpcSession(provider=options.provider, model=options.model)
-        self._owns_rpc = rpc is None
+        self.client = client or ChatSession(options.api, options.system_prompt)
 
     def _initial_prompt(self, text: str) -> str:
         options = self.options
@@ -52,14 +55,14 @@ class RewriteSession:
                 f"Translate faithfully from {source} into {options.target_language.strip()}."
             )
         else:
-            tasks.append("Keep the original language unchanged.")
+            tasks.append(f"Write the tidied draft in {options.target_language.strip()}.")
         if options.tidy:
             tasks.append(
-                "Correct transcription, spelling, grammar, punctuation, and obvious wording errors. "
-                "Use clear paragraphs, but never add a heading to a short or single-section draft. "
-                "For longer, genuinely multi-section material, preserve useful existing headings and add "
-                "new concise Markdown headings only when they materially improve navigation. Preserve "
-                "meaning, detail, tone, and instructions."
+                "Restructure spontaneous dictation: remove verbal fillers, false starts, and "
+                "redundancy; group related points in a logical order. Correct clear transcription "
+                "and grammar errors while preserving every distinct requirement and qualification. "
+                "Use clear paragraphs or lists, but never add a heading to a short or "
+                "single-section draft. Do not invent missing context."
             )
         else:
             tasks.append(
@@ -92,7 +95,7 @@ CURRENT CANDIDATE END"""
         try:
             return self.protector.restore(result)
         except PlaceholderIntegrityError as first_error:
-            repair = await self.rpc.prompt(
+            repair = await self.client.prompt(
                 "Your previous answer corrupted one or more immutable attachment placeholders. "
                 "Reissue the complete transformed draft, using the original source and previous answer "
                 "in this conversation. Every __GW_*_ATTACHMENT_####__ token from the original source "
@@ -106,16 +109,15 @@ CURRENT CANDIDATE END"""
                 ) from first_error
 
     async def transform(self, text: str) -> str:
-        result = await self.rpc.prompt(self._initial_prompt(text))
+        result = await self.client.prompt(self._initial_prompt(text))
         return await self._restore_with_repair(result)
 
     async def revise(self, current_text: str, feedback: str) -> str:
         if not feedback.strip():
             raise ValueError("Revision feedback cannot be empty")
         protected = self.protector.protect(current_text)
-        result = await self.rpc.prompt(self._revision_prompt(protected, feedback))
+        result = await self.client.prompt(self._revision_prompt(protected, feedback))
         return await self._restore_with_repair(result)
 
     async def close(self) -> None:
-        if self._owns_rpc:
-            await self.rpc.close()
+        await self.client.close()

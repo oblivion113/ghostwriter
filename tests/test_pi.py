@@ -139,8 +139,7 @@ async def test_pi_bridge_discovers_and_injects(tmp_path: Path) -> None:
         ]
         assert targets[0].skills[0].description == "Analyze standout codebases"
 
-        response = await client.inject(
-            targets[0],
+        response = await targets[0].inject(
             text="draft",
             draft_id="draft-1",
             revision=2,

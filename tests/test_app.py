@@ -92,6 +92,57 @@ async def test_plain_paste_is_inserted_once(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("text", [
+    "这是一段很长的语音输入，应该完整保留。" * 5_000,
+    "Long dictation with spaces. " * 4_000,
+    "x" * 100_000,
+    "Multiple lines of dictated text.\n" * 2_000,
+])
+async def test_large_dictation_paste_survives_edit_save_and_resize(
+    tmp_path: Path, text: str,
+) -> None:
+    app = GhostwriterApp(config_store=ConfigStore(tmp_path / "config.json"))
+    app.draft = Draft(text="")
+    app.store = DraftStore(tmp_path / "draft.json")
+    app.target_providers[0].discover_targets = list
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        app.post_message(events.Paste(text))
+        await pilot.pause()
+        editor = app.query_one("#prompt-editor")
+        assert editor.text == text
+        await pilot.press("enter")
+        assert editor.text == text + "\n"
+        await pilot.resize_terminal(80, 28)
+        app.action_save()
+        assert app.store.load().text == text + "\n"
+    assert app.store.load().text == text + "\n"
+
+
+@pytest.mark.asyncio
+async def test_clear_button_removes_input_and_references_but_not_files(tmp_path: Path) -> None:
+    source = tmp_path / "context.txt"
+    source.write_text("Keep this file")
+    app = GhostwriterApp(config_store=ConfigStore(tmp_path / "config.json"))
+    app.draft = Draft(text="Clear me")
+    app.store = DraftStore(tmp_path / "draft.json")
+
+    async with app.run_test(size=(80, 28)) as pilot:
+        app._add_attachment(source)
+        await pilot.pause()
+        await pilot.click("#clear")
+        await pilot.pause()
+        assert app.query_one("#prompt-editor").text == ""
+        assert app.draft.attachments == []
+        assert app.query_one("#attachments").row_count == 0
+        assert app.selected_attachment_id is None
+        assert app.store.load().text == ""
+        assert app.store.load().attachments == []
+        assert source.read_text() == "Keep this file"
+        assert app.focused is app.query_one("#prompt-editor")
+
+
+@pytest.mark.asyncio
 async def test_unsaved_prompt_is_persisted_on_unmount(tmp_path: Path) -> None:
     store = DraftStore(tmp_path / "draft.json")
     app = GhostwriterApp()
@@ -181,7 +232,7 @@ async def test_target_sessions_use_a_collapsed_select(tmp_path: Path) -> None:
         )
         for pid, name in ((42, "Refactor"), (43, "Review"))
     ]
-    app.pi.discover_targets = lambda: targets  # type: ignore[method-assign]
+    app.target_providers[0].discover_targets = lambda: targets  # type: ignore[method-assign]
 
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
@@ -203,7 +254,7 @@ async def test_target_select_has_a_disabled_empty_state(tmp_path: Path) -> None:
     app = GhostwriterApp()
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
-    app.pi.discover_targets = list  # type: ignore[method-assign]
+    app.target_providers[0].discover_targets = list  # type: ignore[method-assign]
 
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
@@ -257,7 +308,7 @@ async def test_slash_completion_routes_to_skills_and_prompts(tmp_path: Path) -> 
     app = GhostwriterApp(config_store=config_store)
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
-    app.pi.discover_targets = lambda: [target]  # type: ignore[method-assign]
+    app.target_providers[0].discover_targets = lambda: [target]  # type: ignore[method-assign]
 
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
@@ -268,7 +319,7 @@ async def test_slash_completion_routes_to_skills_and_prompts(tmp_path: Path) -> 
         await pilot.press("/")
         await pilot.pause()
         assert [option.prompt.plain for option in options.options] == [
-            "/skill:\nBrowse Skills available in the selected Pi session",
+            "/skill:\nBrowse Skills available in the selected session",
             "/prompt:\nBrowse Prompt templates",
         ]
 
@@ -308,7 +359,7 @@ async def test_skill_completion_works_mid_prompt_and_styles_inserted_token(tmp_p
     app = GhostwriterApp()
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
-    app.pi.discover_targets = lambda: [target]  # type: ignore[method-assign]
+    app.target_providers[0].discover_targets = lambda: [target]  # type: ignore[method-assign]
 
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
@@ -774,7 +825,7 @@ async def test_prompt_wraps_mixed_cjk_text_without_a_phantom_newline(tmp_path: P
 
 
 @pytest.mark.asyncio
-async def test_header_only_shows_settings_menu(tmp_path: Path) -> None:
+async def test_header_shows_settings_and_api_controls(tmp_path: Path) -> None:
     app = GhostwriterApp()
     app.store = DraftStore(tmp_path / "draft.json")
     opened: list[bool] = []
@@ -787,6 +838,7 @@ async def test_header_only_shows_settings_menu(tmp_path: Path) -> None:
         top_bar = app.query_one("#top-bar")
         settings = app.query_one("#settings-menu")
 
+        assert app.query_one("#api-settings").label.plain == "API"
         assert settings.label.plain == "Settings"
         assert settings.region.x == top_bar.region.x
         assert not app.query("#app-title")
@@ -810,7 +862,7 @@ async def test_refresh_command_rebuilds_file_index(tmp_path: Path) -> None:
     app = GhostwriterApp(config_store=ConfigStore(tmp_path / "config.json"))
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
-    app.pi.discover_targets = list  # type: ignore[method-assign]
+    app.target_providers[0].discover_targets = list  # type: ignore[method-assign]
 
     async with app.run_test(size=(120, 40)):
         app._project_root = lambda: tmp_path

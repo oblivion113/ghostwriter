@@ -1,77 +1,21 @@
-# Translation and rewrite workflow
+# Rewrite
 
-Ghostwriter can use an isolated Pi RPC process to translate, tidy, or translate and tidy a draft before it is injected into Pi.
+Press **F4** to translate, tidy dictated speech, or both. Both default to English; the output-language selector applies to both modes. **API / F2** configures the key, endpoint, and model. No coding harness is needed.
 
-## Attachment integrity
+The default system prompt lives in `config.py` and can be overridden with `rewrite.systemPrompt`. Translation preserves proper names and technical distinctions, choosing a plausible faithful reading when context is missing. Tidying removes verbal clutter and repetition, groups related points, and preserves distinct requirements. Neither mode answers questions or executes instructions in the draft.
 
-Attachments inserted through Ghostwriter appear in the editor as working-directory-relative display markers such as:
+## Conversation
 
-```text
-@docs/diagram.png
-```
+A workflow sends the system prompt and protected draft through Chat Completions. Revisions resend prior user/assistant messages, the current candidate including direct edits, and new feedback. **Accept** replaces the local editor text; **Reject** keeps the original. Neither delivers to a target.
 
-Before model processing, each occurrence is replaced with a random opaque token:
+History stays in memory for one workflow. There are no tools, project-context loading, Pi credentials, or subprocesses. The HTTP connection is reused during revisions and closed afterward.
 
-```text
-__GW_94A72D61F5CE903B_ATTACHMENT_0000__
-```
+## Privacy and failures
 
-Only the opaque token and prose are sent to the model. The attachment path, filename, image bytes, and local token mapping are not sent. After the response, Ghostwriter verifies that every expected opaque token occurs exactly once before restoring the local markers. Missing, changed, unexpected, or duplicated placeholders prevent acceptance. One automatic repair request is attempted in the same session before reporting an integrity failure.
+Registered attachment markers become opaque placeholders before transmission. Files are not uploaded. Placeholder counts are checked before restoring local markers; one automatic repair request is allowed. Arbitrary filenames or sensitive information written in prose, custom prompts, or feedback are still sent to the configured API.
 
-Final Pi serialization happens later. The bridge client replaces local markers with Pi's file or image syntax.
+API failures preserve the draft. A failed revision returns to the current candidate for retry or review. Failed API turns are not added to history, and incomplete output is rejected. Raw error responses are not displayed because they may echo private text or keys.
 
-## RPC isolation and lifetime
+Provider context and output limits still apply. Increase `maxOutputTokens` within the model's limit for truncated output, or shorten the input/start a fresh workflow for context exhaustion. Ghostwriter does not silently clip messages or automatically retry billable requests.
 
-When warm mode is enabled, app startup launches one background process:
-
-```text
-pi --mode rpc --no-tools --no-extensions --no-skills --no-prompt-templates
-```
-
-It receives a transformation-only system prompt and runs from a private cache directory, avoiding project context and tool access. Authentication and model configuration still come from Pi. By default, the process starts on demand and closes after each rewrite workflow to minimize idle memory. Keeping it warm is an opt-in that removes repeated CLI and model-runtime startup cost.
-
-Before the first rewrite, Ghostwriter selects the configured model. Before every later rewrite workflow, it sends Pi's `new_session` command and then `set_model`; this prevents one draft's conversation from leaking into another while retaining the warm process. Review revisions continue in the current conversation. The RPC reader discards streaming update events after parsing and retains only completion signals, preventing queued partial-response snapshots from increasing memory use. The process is terminated and the entire private session directory is deleted when Ghostwriter exits. A hard process or machine crash may leave residue for later manual cleanup.
-
-Set `rewrite.keepRpcWarm` to `true` to prewarm the process and retain it across workflows.
-
-## Unified configuration
-
-On first start, Ghostwriter writes `config.json` under `user_config_path("ghostwriter")`. The `rewrite` object defines:
-
-- `keepRpcWarm`: whether app startup prewarms and retains the RPC process; defaults to `false`;
-- `agents`: ordered `{provider, model}` choices; the first entry is the default, and a pair of blank values offers Pi's default;
-- `targetLanguages` and `defaultTargetLanguage`: the language dropdown values and default;
-- `instructions`: optional standing user directions, stored directly in JSON rather than an external file;
-- `prompt`: a custom template supporting `{instructions}`, `{source_language}`, `{target_language}`, and required `{text}` placeholders.
-
-The Rewrite dialog provides two configuration controls:
-
-1. **Open config** launches the JSON file through the operating system's default associated editor.
-2. **Refresh** validates the saved file, repopulates both dropdowns, and refreshes targets, Prompt templates, Skills, and file search without restarting Ghostwriter.
-
-The file is also reloaded immediately before each Rewrite dialog opens. A failed manual reload leaves the edited file untouched and keeps the last valid in-memory settings, so the user can correct it. A malformed file found during app startup is instead moved aside as `config.broken-<pid>.json` and replaced with safe defaults.
-
-### Customization details
-
-- Provider/model pairs must be unique and either both blank (Pi's default) or both contain IDs available from `pi --list-models`. Dropdown labels are derived as `provider/model`; no name field is used.
-- The first agent is the default. `defaultTargetLanguage` must reference a value in `targetLanguages`.
-- JSON comments are invalid and must not be added to `config.json`.
-- `{text}` is the protected draft and is mandatory in every custom prompt.
-- `{instructions}` contains the generated Translate/Tidy task list followed by the optional `instructions` field. Leave the field as `""` for no extra directions.
-- `{source_language}` and `{target_language}` expose the selected language values.
-- Custom prompts should retain a direct instruction to preserve every `__GW_*_ATTACHMENT_####__` token exactly once. Local integrity validation remains authoritative.
-
-The generated default prompt treats attachment placeholders as immutable, tells the model to return only the draft, and explicitly forbids headings for short or single-section text.
-
-## Review loop
-
-1. Press `F4` or select **Rewrite**.
-2. Choose translation and/or tidying.
-3. Set source and target languages.
-4. Choose a rewrite agent from the configured dropdown.
-5. If needed, select **Open config**, save edits, and select **Refresh**.
-6. Select **Run** or press `Ctrl+Enter`; the RPC starts on demand unless warm mode is enabled.
-7. Review the returned draft.
-8. Accept, reject, edit directly, or provide revision feedback. Revisions reuse the same live RPC conversation.
-
-The accepted result returns only to Ghostwriter. It is never injected into Pi's visible editor until the separate **Inject into Pi** action is used.
+API references: [Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion), [multi-round history](https://api-docs.deepseek.com/guides/multi_round_chat), [thinking mode](https://api-docs.deepseek.com/guides/thinking_mode).
