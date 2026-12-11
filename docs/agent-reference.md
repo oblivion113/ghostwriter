@@ -5,6 +5,7 @@ Ghostwriter is a terminal input editor with direct API rewriting. Delivery suppo
 ## Code
 
 - `app.py`: Textual UI and orchestration
+- `settings_screens.py`: Settings, Theme, and Keymap overlays
 - `model.py`, `storage.py`, `config.py`, `clipboard.py`: draft state, `@path` serialization, persistence, settings, clipboard
 - `targets.py`: target/provider contracts; `pi.py`: Pi socket implementation; `editor_target.py`: `$EDITOR` mode target and local skill discovery
 - `integrations.py`, `integration_screens.py`: extensible harness detection and opt-in configuration (shared by `./scripts/setup` and Settings UI)

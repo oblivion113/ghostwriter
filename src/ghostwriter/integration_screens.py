@@ -7,22 +7,21 @@ from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
-from textual.screen import ModalScreen
-from textual.widgets import Button, Checkbox, Label, Static
+from textual.widgets import Button, Checkbox, Static
 
 from .integrations import HarnessStatus
+from .settings_screens import SettingsPopup
 
 
-class IntegrationsScreen(ModalScreen[dict[str, bool] | None]):
+class IntegrationsScreen(SettingsPopup[dict[str, bool] | None]):
     """Opt-in selector for configuring detected coding-tool integrations."""
 
     BINDINGS: ClassVar[list[Binding]] = [
         Binding("ctrl+enter", "apply", "Apply changes", priority=True),
-        Binding("escape", "cancel", "Close"),
     ]
 
     def __init__(self, statuses: Sequence[HarnessStatus]) -> None:
-        super().__init__()
+        super().__init__("Integrations")
         self.statuses = tuple(statuses)
 
     @staticmethod
@@ -35,9 +34,8 @@ class IntegrationsScreen(ModalScreen[dict[str, bool] | None]):
             tag = "Not installed"
         return f"{status.name}  [{tag}]"
 
-    def compose(self) -> ComposeResult:
-        with VerticalScroll(id="integrations-dialog"):
-            yield Label("HARNESS INTEGRATIONS", classes="dialog-title")
+    def compose_body(self) -> ComposeResult:
+        with VerticalScroll(classes="settings-body", can_focus=False):
             yield Static(
                 "Ghostwriter detects installed tools on this machine but never changes "
                 "their settings until you check them and choose Apply.",
@@ -65,16 +63,6 @@ class IntegrationsScreen(ModalScreen[dict[str, bool] | None]):
                     compact=True,
                     flat=True,
                 )
-                yield Button(
-                    "Close",
-                    id="integrations-close",
-                    classes="tool-button",
-                    compact=True,
-                    flat=True,
-                )
-
-    def action_cancel(self) -> None:
-        self.dismiss(None)
 
     def action_apply(self) -> None:
         self._apply()
@@ -91,7 +79,3 @@ class IntegrationsScreen(ModalScreen[dict[str, bool] | None]):
     @on(Button.Pressed, "#integrations-apply")
     def apply_pressed(self) -> None:
         self._apply()
-
-    @on(Button.Pressed, "#integrations-close")
-    def close_pressed(self) -> None:
-        self.dismiss(None)

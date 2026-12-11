@@ -13,6 +13,7 @@ Composition, rewriting, and delivery are separate. Pi live injection is implemen
 | Module | Responsibility |
 | --- | --- |
 | `app.py` | UI orchestration, background workers, lazy image preview, responsive layout |
+| `settings_screens.py` | Centered settings menus and a scrollable keymap generated from active bindings |
 | `model.py`, `storage.py` | Draft/attachment state, `@path` serialization, reference counting, atomic persistence |
 | `clipboard.py` | Native OS clipboard integration (`pbcopy`, `wl-copy`, `xclip`, `xsel`, `clip`) |
 | `config.py` | Validated settings and migrations |

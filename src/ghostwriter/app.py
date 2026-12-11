@@ -5,6 +5,7 @@ import re
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
@@ -13,13 +14,13 @@ from rich.text import Text
 from textual import events, on
 from textual.app import App, ComposeResult, SystemCommand
 from textual.binding import Binding
-from textual.command import CommandPalette
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Horizontal, HorizontalScroll, Vertical, VerticalScroll
 from textual.document._document_navigator import DocumentNavigator
 from textual.events import Resize
+from textual.geometry import Size
 from textual.message import Message
 from textual.screen import ModalScreen, Screen
-from textual.theme import Theme, ThemeProvider
+from textual.theme import Theme
 from textual.timer import Timer
 from textual.widgets import (
     Button,
@@ -68,6 +69,7 @@ from .files import (
 )
 from .integration_screens import IntegrationsScreen
 from .integrations import HarnessIntegration, default_integrations, detect_integrations
+from .layout import uses_stacked_layout
 from .model import (
     Attachment,
     Draft,
@@ -93,6 +95,7 @@ from .rewrite import (
 )
 from .rewrite.screens import RewriteConfigScreen, RewriteReviewScreen
 from .rewrite.settings import ApiSettingsScreen
+from .settings_screens import KeymapScreen, SettingsMenu
 from .storage import DraftStore, clear_legacy_image_cache
 from .targets import Skill, Target, TargetProvider
 from .wrapping import NaturalWrappedDocument
@@ -105,7 +108,6 @@ MAX_SYSTEM_COMPLETION_CACHE = 128
 SYSTEM_COMPLETION_DEBOUNCE = 0.12
 SYSTEM_COMPLETION_WORKER_GROUP = "system-file-completion"
 FILE_INDEX_WORKER_GROUP = "file-index-build"
-MIN_EDITOR_PANE_WIDTH = 56
 MIN_SIDE_PANE_WIDTH = 30
 WIDTH_HANDLE_SIZE = 1
 
@@ -180,6 +182,22 @@ class DragHandle(Static):
         event.prevent_default()
 
 
+class PromptPane(Vertical):
+    """Size the prompt against the pane Textual actually laid out."""
+
+    def __init__(self) -> None:
+        super().__init__(id="editor-pane")
+        self.prompt_split = 0.8
+
+    def on_resize(self, event: Resize) -> None:
+        self.resize_prompt(event.size.height)
+
+    def resize_prompt(self, height: int) -> None:
+        prompt = self.query_one("#prompt-region", Vertical)
+        # Reserve the section title, drag handle, and toolbar (including its margin).
+        prompt.styles.height = min(int(height * self.prompt_split), max(8, height - 4))
+
+
 class PromptTextArea(TextArea):
     COMPONENT_CLASSES = TextArea.COMPONENT_CLASSES | {
         "prompt-attachment",
@@ -250,20 +268,11 @@ class PromptTextArea(TextArea):
             event.prevent_default()
 
 
-class CurrentThemeProvider(ThemeProvider):
-    """List the active theme first so the palette opens on the current choice."""
-
-    @property
-    def commands(self) -> list[tuple[str, Callable[[], None]]]:
-        return sorted(
-            super().commands,
-            key=lambda command: (command[0] != self.app.theme, command[0]),
-        )
-
-
 class GhostwriterApp(App[None]):
     TITLE = ""
     SUB_TITLE = ""
+    ENABLE_COMMAND_PALETTE = False
+    SUSPENDED_SCREEN_CLASS = "ghostwriter-suspended"
     NO_TARGET_ID = "__no-active-session__"
     NO_TARGET_LABEL = "No active session"
     CSS_PATH = "ghostwriter.tcss"
@@ -274,8 +283,8 @@ class GhostwriterApp(App[None]):
         Binding("f5", "copy_prompt", "Copy prompt"),
         Binding("ctrl+o", "choose_file", "Attach files"),
         Binding("ctrl+r", "refresh_targets", "Refresh"),
-        Binding("ctrl+s", "save", "Save draft"),
-        Binding("f2", "configure_api", "API settings"),
+        Binding("f2", "settings", "Settings"),
+        Binding("ctrl+p", "settings", "Settings", show=False),
         Binding("f3", "expand_prompts", "Expand prompts"),
         Binding("f4", "rewrite", "Translate / tidy"),
         Binding("f8", "quick_rewrite", "Quick rewrite"),
@@ -346,7 +355,6 @@ class GhostwriterApp(App[None]):
         self._stacked = False
         self._horizontal_split = 0.74
         self._vertical_split = 0.52
-        self._prompt_split = 0.8
 
     def _load_initial_draft(self) -> Draft:
         if self.edit_path is None:
@@ -363,40 +371,46 @@ class GhostwriterApp(App[None]):
         return True
 
     def get_system_commands(self, screen: Screen) -> Iterable[SystemCommand]:
-        """Keep Textual's useful commands and add Ghostwriter configuration actions."""
+        """List Ghostwriter's settings without Textual's widget layout commands."""
         yield SystemCommand(
-            "Configure rewrite API",
-            "Set the API key, base URL, and model",
+            "Keymap", "Keyboard shortcuts for the prompt editor",
+            lambda: self.push_screen(KeymapScreen(screen)),
+        )
+        yield SystemCommand("Theme", "Change the interface colors", self.search_themes)
+        yield SystemCommand(
+            "Configure rewrite API", "Set the API key, base URL, and model",
             self.action_configure_api,
         )
         yield SystemCommand(
-            "Configure integrations",
-            "Detect installed coding tools (Pi, Antigravity) and choose which to configure",
+            "Configure integrations", "Set up Pi or Antigravity CLI",
             self.action_configure_integrations,
         )
         yield SystemCommand(
-            "Open config",
-            "Open Ghostwriter's configuration file in the default editor",
+            "Open config", "Open Ghostwriter's configuration file in the default editor",
             self._open_config_command,
         )
         yield SystemCommand(
-            "Refresh",
-            "Reload configuration and refresh targets, Prompts, Skills, and file search",
+            "Refresh", "Reload config, targets, Prompts, Skills, and file search",
             self._reload_config_command,
         )
-        yield from (
-            command
-            for command in super().get_system_commands(screen)
-            if command.title != "Screenshot"
-        )
+        yield SystemCommand("Quit", "Exit Ghostwriter", self.action_quit)
+
+    def action_settings(self) -> None:
+        if isinstance(self.screen, ModalScreen):
+            return
+        self.screen.set_focus(self._prompt_editor)
+        self.push_screen(SettingsMenu("Settings", self.get_system_commands(self.screen)))
 
     def search_themes(self) -> None:
-        self.push_screen(
-            CommandPalette(
-                providers=[CurrentThemeProvider],
-                placeholder="Search for themes…",
+        names = sorted(self.available_themes, key=lambda name: (name != self.theme, name))
+        commands = (
+            SystemCommand(
+                name, "Current theme" if name == self.theme else "",
+                partial(setattr, self, "theme", name),
             )
+            for name in names
         )
+        self.push_screen(SettingsMenu("Theme", commands, back=True))
 
     def compose(self) -> ComposeResult:
         primary_label = "Return" if self.edit_path is not None else "Inject"
@@ -405,22 +419,8 @@ class GhostwriterApp(App[None]):
             if self.edit_path is not None
             else "Replace the target's unsent input (Ctrl+Enter)"
         )
-        with Horizontal(id="top-bar"):
-            yield Button(
-                "Settings",
-                id="settings-menu",
-                compact=True,
-                flat=True,
-            )
-            yield Button(
-                "API",
-                id="api-settings",
-                compact=True,
-                flat=True,
-                tooltip="Configure rewrite API key, URL, and model (F2)",
-            )
         with Horizontal(id="workspace"):
-            with Vertical(id="editor-pane"):
+            with PromptPane():
                 yield Label("PROMPT", classes="section-title")
                 with Vertical(id="prompt-region"):
                     yield PromptTextArea(
@@ -432,7 +432,7 @@ class GhostwriterApp(App[None]):
                     )
                     yield OptionList(id="prompt-completions", markup=False, compact=True)
                 yield DragHandle(id="height-handle")
-                with Horizontal(id="actions"):
+                with HorizontalScroll(id="actions", can_focus=False):
                     yield Button(
                         "Attach",
                         id="add-attachment",
@@ -474,20 +474,16 @@ class GhostwriterApp(App[None]):
                         tooltip="Translate or tidy (F4 for options, F8 for quick run)",
                     )
                     yield Button(
-                        "Save",
-                        id="save",
-                        classes="tool-button",
-                        compact=True,
-                        flat=True,
-                        tooltip="Save draft (Ctrl+S)",
-                    )
-                    yield Button(
                         "Clear",
                         id="clear",
                         classes="tool-button",
                         compact=True,
                         flat=True,
                         tooltip="Clear all input and attachment references (files stay on disk)",
+                    )
+                    yield Button(
+                        "Settings", id="settings-menu", classes="tool-button",
+                        compact=True, flat=True, tooltip="Open Settings (F2)",
                     )
             yield DragHandle(id="width-handle")
             with VerticalScroll(id="side-pane"):
@@ -550,12 +546,7 @@ class GhostwriterApp(App[None]):
         yield Footer()
 
     def on_resize(self, event: Resize) -> None:
-        stacked = event.size.width < 95 or event.size.width < event.size.height * 1.8
-        if stacked != self._stacked:
-            self._stacked = stacked
-            self.screen.set_class(stacked, "stacked")
-        self._apply_split()
-        self.call_after_refresh(self._apply_split)
+        self._apply_split(event.size)
 
     def on_mount(self) -> None:
         self.theme_changed_signal.subscribe(self, self._persist_theme, immediate=True)
@@ -566,7 +557,7 @@ class GhostwriterApp(App[None]):
         self.query_one("#prompt-completions", OptionList).display = False
         self.query_one("#text-preview", TextArea).display = False
         self.query_one("#preview-path", Static).display = False
-        self.call_after_refresh(self._apply_split)
+        self._apply_split(self.size)
         if self.config_store.recovered_path is not None:
             self.notify(
                 f"Invalid config was moved to {self.config_store.recovered_path}",
@@ -752,20 +743,6 @@ class GhostwriterApp(App[None]):
         temporary = self.edit_path.with_name(f".{self.edit_path.name}.ghostwriter-tmp")
         temporary.write_text(serialized, encoding="utf-8")
         temporary.replace(self.edit_path)
-
-    def _save(self) -> None:
-        self._capture_text()
-        if self.edit_path is not None:
-            try:
-                serialized = self._serialize_current_draft()
-                self._write_edit_file(serialized)
-            except (OSError, ValueError) as error:
-                self.notify(str(error), severity="error")
-                return
-            self._set_status(f"Saved {self.edit_path.name}")
-            return
-        self.store.save(self.draft)
-        self._set_status("Draft saved")
 
     def _refresh_attachment_table(self, text: str | None = None) -> None:
         table = self.query_one("#attachments", DataTable)
@@ -1488,33 +1465,24 @@ class GhostwriterApp(App[None]):
         self._persist_draft()
         self._set_status("Prompt references expanded")
 
-    def _apply_split(self) -> None:
+    def _apply_split(self, viewport: Size) -> None:
         workspace = self.query_one("#workspace", Horizontal)
-        editor = self.query_one("#editor-pane", Vertical)
-        prompt = self.query_one("#prompt-region", Vertical)
-        side = self.query_one("#side-pane", VerticalScroll)
-        if editor.size.height:
-            desired_prompt_height = round(editor.size.height * self._prompt_split)
-            prompt.styles.height = min(desired_prompt_height, max(8, editor.size.height - 4))
-        else:
-            prompt.styles.height = f"{self._prompt_split * 100:.1f}%"
-        if self._stacked:
+        editor = self.query_one(PromptPane)
+        stacked = uses_stacked_layout(viewport)
+        if stacked != self._stacked:
+            self._stacked = stacked
+            self.default_screen.set_class(stacked, "stacked")
+        if stacked:
             editor.styles.width = "1fr"
             editor.styles.height = f"{self._vertical_split * 100:.1f}%"
-            side.styles.width = "1fr"
-            side.styles.height = "1fr"
-        else:
-            available_width = workspace.size.width
-            desired_editor_width = round(available_width * self._horizontal_split)
-            # Reserve the side pane and divider before applying the requested split.
-            maximum_editor_width = max(
-                MIN_EDITOR_PANE_WIDTH,
-                available_width - MIN_SIDE_PANE_WIDTH - WIDTH_HANDLE_SIZE,
-            )
-            editor.styles.width = min(desired_editor_width, maximum_editor_width)
-            editor.styles.height = "1fr"
-            side.styles.width = "1fr"
-            side.styles.height = "1fr"
+            return
+
+        # Resize events report the new viewport before the workspace is laid out.
+        available_width = viewport.width - workspace.styles.gutter.width
+        desired_width = round(available_width * self._horizontal_split)
+        maximum_width = available_width - MIN_SIDE_PANE_WIDTH - WIDTH_HANDLE_SIZE
+        editor.styles.width = min(desired_width, maximum_width)
+        editor.styles.height = "1fr"
 
     def _selected_target(self) -> Target | None:
         if self.selected_target_id is None:
@@ -1765,9 +1733,6 @@ class GhostwriterApp(App[None]):
             self._start_file_index_build(self._project_root(), refresh_completions=False)
         self._update_completions()
 
-    def action_save(self) -> None:
-        self._save()
-
     def action_clear(self) -> None:
         self._cancel_system_completion_search()
         self._hide_completions()
@@ -1786,18 +1751,20 @@ class GhostwriterApp(App[None]):
     @on(DragHandle.Dragged)
     def divider_dragged(self, event: DragHandle.Dragged) -> None:
         workspace = self.query_one("#workspace", Horizontal)
-        editor = self.query_one("#editor-pane", Vertical)
         if event.handle.id == "height-handle":
-            available = max(1, editor.size.height - 3)
+            editor = self.query_one(PromptPane)
+            available = max(1, editor.size.height)
             position = event.screen_y - editor.region.y - 1
-            self._prompt_split = min(0.97, max(0.25, position / available))
-        elif self._stacked:
+            editor.prompt_split = min(0.97, max(0.25, position / available))
+            editor.resize_prompt(available)
+            return
+        if self._stacked:
             position = event.screen_y - workspace.region.y
             self._vertical_split = min(0.8, max(0.35, position / workspace.size.height))
         else:
             position = event.screen_x - workspace.region.x
             self._horizontal_split = min(0.82, max(0.5, position / workspace.size.width))
-        self._apply_split()
+        self._apply_split(self.size)
 
     @on(TextArea.Changed, "#prompt-editor")
     def prompt_changed(self, event: TextArea.Changed) -> None:
@@ -1852,9 +1819,7 @@ class GhostwriterApp(App[None]):
     def button_pressed(self, event: Button.Pressed) -> None:
         match event.button.id:
             case "settings-menu":
-                self.action_command_palette()
-            case "api-settings":
-                self.action_configure_api()
+                self.action_settings()
             case "add-attachment":
                 self._open_file_picker()
             case "prompts":
@@ -1865,8 +1830,6 @@ class GhostwriterApp(App[None]):
                 self.action_copy_prompt()
             case "rewrite":
                 self.action_rewrite()
-            case "save":
-                self.action_save()
             case "clear":
                 self.action_clear()
             case "refresh-targets":

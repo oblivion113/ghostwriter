@@ -3,37 +3,9 @@ Screen {
     color: #d7dbe2;
 }
 
-#top-bar {
-    dock: top;
-    width: 100%;
-    height: 1;
-    background: #171b21;
-    color: #d7dbe2;
-}
-
-#settings-menu,
-#api-settings {
-    width: 12;
-    min-width: 0;
-    height: 1;
-    padding: 0 1;
-    border: none;
-    background: transparent;
-    color: #d7dbe2;
-    text-style: bold;
-}
-
-#settings-menu:hover,
-#settings-menu:focus,
-#api-settings:hover,
-#api-settings:focus {
-    background: $primary;
-    color: $button-color-foreground;
-}
-
 #workspace {
     height: 1fr;
-    padding: 1;
+    padding: 0 1 1 1;
 }
 
 #editor-pane {
@@ -43,7 +15,7 @@ Screen {
 }
 
 #prompt-region {
-    height: 1fr;
+    height: 80%;
     min-height: 8;
 }
 
@@ -120,6 +92,13 @@ PromptTextArea .prompt-template {
 #actions {
     height: 1;
     margin-top: 1;
+    scrollbar-size-horizontal: 0;
+}
+
+#settings-menu {
+    dock: right;
+    margin-right: 0;
+    margin-left: 1;
 }
 
 .tool-button {
@@ -226,17 +205,86 @@ Footer {
     background: #171b21;
 }
 
-ApiSettingsScreen,
-IntegrationsScreen,
 PromptTemplateScreen,
 RewriteConfigScreen,
-RewriteReviewScreen {
+RewriteReviewScreen,
+SettingsPopup {
     align: center middle;
     background: #05070aaa;
 }
 
-#api-settings-dialog,
-#integrations-dialog,
+.settings-dialog {
+    width: 84%;
+    max-width: 156;
+    height: 82%;
+    background: #14181e;
+    border: round $primary;
+    padding: 1 2;
+}
+
+.settings-compact .settings-dialog {
+    max-width: 86;
+    height: 76%;
+    padding: 0 1;
+}
+
+.settings-menu-popup .settings-dialog {
+    max-height: 34;
+}
+
+.settings-menu-popup.settings-compact .settings-dialog {
+    max-height: 22;
+}
+
+SettingsPopup.ghostwriter-suspended {
+    background: transparent;
+}
+
+SettingsPopup.ghostwriter-suspended .settings-dialog {
+    visibility: hidden;
+}
+
+.settings-dialog-header {
+    height: 1;
+    margin-bottom: 1;
+}
+
+.settings-dialog-title {
+    width: 1fr;
+    color: $primary;
+    text-style: bold;
+}
+
+.settings-dismiss {
+    margin-right: 0;
+}
+
+#settings-search {
+    margin-bottom: 1;
+}
+
+#settings-choices,
+#keymap-scroll,
+.settings-body {
+    height: 1fr;
+    background: #101318;
+    scrollbar-size-vertical: 1;
+}
+
+#settings-choices > .option-list--option {
+    padding: 0 1 1 1;
+}
+
+.settings-compact #settings-choices > .option-list--option {
+    padding: 0 1;
+}
+
+#keymap-table {
+    width: 100%;
+    height: auto;
+    padding: 0 1;
+}
+
 #prompt-template-dialog,
 #rewrite-config-dialog,
 #rewrite-review-dialog {
@@ -272,8 +320,6 @@ RewriteReviewScreen {
     margin: 1 0 0 0;
 }
 
-#api-settings-dialog,
-#integrations-dialog,
 #rewrite-config-dialog {
     height: auto;
     max-height: 95%;

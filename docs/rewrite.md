@@ -1,6 +1,6 @@
 # Rewrite
 
-Press **F4** to configure and run translation or dictation tidying, or **F8** to run immediately with your last settings. Both modes default to English; the output-language selector applies to both. **API / F2** configures the key, endpoint, and model. No coding harness is needed.
+Press **F4** to configure and run translation or dictation tidying, or **F8** to run immediately with your last settings. Both modes default to English; the output-language selector applies to both. Use **Settings → Configure rewrite API** for the key, endpoint, and model. No coding harness is needed.
 
 The default system prompt lives in `config.py` and can be overridden with `rewrite.systemPrompt`. Translation preserves proper names and technical distinctions, choosing a plausible faithful reading when context is missing. Tidying removes verbal clutter and repetition, groups related points, and preserves distinct requirements. Neither mode answers questions or executes instructions in the draft.
 

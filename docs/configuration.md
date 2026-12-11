@@ -1,6 +1,6 @@
 # Configuration
 
-Use **API / F2** for the rewrite key, base URL, and model. Use **Settings → Open config** for other options, then **Refresh**. Rewrite also reloads settings before opening its dialog.
+Press **F2** to open Settings. Choose **Configure rewrite API** for the key, base URL, and model, or **Open config** for other options. Choose **Refresh** after editing the file. Rewrite also reloads settings before opening its dialog.
 
 On macOS, the file is `~/Library/Application Support/ghostwriter/config.json`. Other platforms use `platformdirs.user_config_path("ghostwriter")`.
 

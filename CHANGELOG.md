@@ -6,7 +6,7 @@ All notable changes to Ghostwriter will be documented here. The project follows 
 
 - Fixed long dictation/paste crashes caused by probing prose as a filesystem path; invalid path input remains untruncated editor text.
 - Replaced Pi RPC rewriting with a direct asynchronous Chat Completions client, DeepSeek defaults, configurable system prompts, and workflow-local multi-turn history.
-- Added masked API configuration through the top bar or F2, with a dedicated `GHOSTWRITER_API_KEY` environment variable and no automatic reuse of shared provider credentials.
+- Added masked API configuration under Settings, with a dedicated `GHOSTWRITER_API_KEY` environment variable and no automatic reuse of shared provider credentials.
 - Refined translation and dictation prompts: English by default, precise proper names, preserved requirements, no execution of the input, and no clarification requests for missing context.
 - Separated target discovery and delivery behind small protocols, renamed the session selector, and retained Pi as the current implementation without adding Antigravity transport.
 - Fixed Ctrl+Enter precedence so modal run/save actions do not trigger target injection.
@@ -37,7 +37,8 @@ All notable changes to Ghostwriter will be documented here. The project follows 
 - Removed SVG screenshot export, limited themes to comfortable dark palettes, kept prompt prose white, and highlighted attachment markers in the editor.
 - Forced a full Pi repaint after injection so changed line prefixes and wrapping no longer leave stale editor cells.
 - Kept attachment markers highlighted on the active line and added natural wrapping for mixed CJK prose without changing the saved text.
-- Replaced the clock and subtitle header with a compact Settings command menu; configuration actions join the original Theme, Keys, Quit, and layout commands.
+- Removed the top bar, duplicate API entry, and widget Maximize/Minimize commands. Settings (`F2`) moves with the Prompt toolbar. Its dialogs resize with the terminal pane, and Back returns to the previous menu without clearing the search.
+- Switch to a stacked layout in narrower terminal splits. Removed the prompt Save action and `Ctrl+S`; standalone drafts still save on normal exit, and `$EDITOR` mode writes on Return.
 
 ## 0.2.0 - 2026-08-29
 

@@ -7,16 +7,16 @@ from pathlib import Path
 import pytest
 from textual import events
 from textual._cells import cell_len
-from textual.command import CommandPalette
 from textual.containers import VerticalScroll
-from textual.widgets import Select
+from textual.widgets import Input, OptionList, Select, Static
 from textual.widgets._select import InvalidSelectValueError
 
-from ghostwriter.app import CurrentThemeProvider, GhostwriterApp
+from ghostwriter.app import GhostwriterApp
 from ghostwriter.config import ConfigStore, GhostwriterConfig, PromptTemplateConfig
 from ghostwriter.model import Draft
 from ghostwriter.pi import PiSkill, PiTarget
 from ghostwriter.prompt_screens import PromptTemplateScreen
+from ghostwriter.settings_screens import KeymapScreen, SettingsMenu
 from ghostwriter.storage import DraftStore
 
 
@@ -96,7 +96,7 @@ async def test_plain_paste_is_inserted_once(tmp_path: Path) -> None:
     "x" * 100_000,
     "Multiple lines of dictated text.\n" * 2_000,
 ])
-async def test_large_dictation_paste_survives_edit_save_and_resize(
+async def test_large_dictation_paste_survives_edit_and_resize(
     tmp_path: Path, text: str,
 ) -> None:
     app = GhostwriterApp(config_store=ConfigStore(tmp_path / "config.json"))
@@ -112,8 +112,7 @@ async def test_large_dictation_paste_survives_edit_save_and_resize(
         await pilot.press("enter")
         assert editor.text == text + "\n"
         await pilot.resize_terminal(80, 28)
-        app.action_save()
-        assert app.store.load().text == text + "\n"
+        assert editor.text == text + "\n"
     assert app.store.load().text == text + "\n"
 
 
@@ -744,29 +743,37 @@ async def test_at_completion_attaches_project_directory(tmp_path: Path) -> None:
         )
 
 
-def test_command_palette_omits_screenshot_and_only_offers_comfortable_themes() -> None:
+def test_settings_omit_textual_layout_commands_and_offer_comfortable_themes() -> None:
     app = GhostwriterApp()
 
     command_titles = {
         command.title for command in app.get_system_commands(app.get_default_screen())
     }
 
-    assert "Screenshot" not in command_titles
-    assert {"Open config", "Refresh", "Theme", "Quit", "Keys"} <= command_titles
+    assert command_titles.isdisjoint({"Screenshot", "Keys", "Maximize", "Minimize"})
+    assert {"Open config", "Refresh", "Theme", "Quit", "Keymap"} <= command_titles
     assert set(app.available_themes) == set(app.COMFORTABLE_THEMES)
     assert all(theme.dark for theme in app.available_themes.values())
 
 
 @pytest.mark.asyncio
-async def test_theme_palette_opens_on_current_theme(tmp_path: Path) -> None:
+async def test_theme_picker_opens_on_current_theme(tmp_path: Path) -> None:
     app = GhostwriterApp(config_store=ConfigStore(tmp_path / "config.json"))
     app.store = DraftStore(tmp_path / "draft.json")
 
-    async with app.run_test():
+    async with app.run_test() as pilot:
         app.theme = "nord"
-        provider = CurrentThemeProvider(app.screen)
-
-        assert provider.commands[0][0] == "nord"
+        await pilot.press("f2", "down", "enter")
+        assert isinstance(app.screen, SettingsMenu)
+        assert app.screen.dialog_title == "Theme"
+        assert app.screen.commands[0].title == "nord"
+        app.screen.query_one(Input).value = "gruvbox"
+        await pilot.press("enter")
+        assert isinstance(app.screen, SettingsMenu)
+        assert app.screen.dialog_title == "Settings"
+        assert app.theme == "gruvbox"
+        await pilot.press("escape")
+        assert app.screen is app.default_screen
 
 
 @pytest.mark.asyncio
@@ -823,7 +830,7 @@ async def test_prompt_wraps_mixed_cjk_text_without_a_phantom_newline(tmp_path: P
 
 
 @pytest.mark.asyncio
-async def test_header_shows_settings_and_api_controls(tmp_path: Path) -> None:
+async def test_settings_controls_and_dismissal(tmp_path: Path) -> None:
     app = GhostwriterApp()
     app.store = DraftStore(tmp_path / "draft.json")
     opened: list[bool] = []
@@ -833,14 +840,31 @@ async def test_header_shows_settings_and_api_controls(tmp_path: Path) -> None:
     app._reload_config = lambda: reloaded.append(True)  # type: ignore[method-assign]
 
     async with app.run_test(size=(120, 40)) as pilot:
-        top_bar = app.query_one("#top-bar")
+        await pilot.pause()
         settings = app.query_one("#settings-menu")
+        editor_pane = app.query_one("#editor-pane")
+        editor = app.query_one("#prompt-editor")
 
-        assert app.query_one("#api-settings").label.plain == "API"
+        assert not app.query("#top-bar, #api-settings, #save, Header")
+        assert "ctrl+s" not in app.active_bindings
+        assert editor_pane.region.y == 0
         assert settings.label.plain == "Settings"
-        assert settings.region.x == top_bar.region.x
-        assert not app.query("#app-title")
-        assert not app.query("Header")
+        assert settings.region.right == editor_pane.region.right
+        assert settings.region.y == app.query_one("#clear").region.y
+
+        await pilot.click("#settings-menu")
+        await pilot.pause()
+        assert isinstance(app.screen, SettingsMenu)
+        await pilot.press("escape")
+        assert app.screen is app.default_screen
+        assert app.focused is editor
+
+        for shortcut in ("f2", "ctrl+p"):
+            await pilot.press(shortcut)
+            assert isinstance(app.screen, SettingsMenu)
+            await pilot.click("#settings-close")
+            assert app.screen is app.default_screen
+            assert app.focused is editor
 
         app.action_refresh_targets = lambda: refreshed.append(True)  # type: ignore[method-assign]
         commands = {command.title: command for command in app.get_system_commands(app.screen)}
@@ -850,9 +874,86 @@ async def test_header_shows_settings_and_api_controls(tmp_path: Path) -> None:
         assert reloaded == [True]
         assert refreshed == [True]
 
-        await pilot.click("#settings-menu")
+
+def assert_centered_dialog(app: GhostwriterApp) -> None:
+    region = app.screen.query_one(".settings-dialog").region
+    assert 0 < region.x and region.right < app.size.width
+    assert 0 < region.y and region.bottom < app.size.height
+    assert abs(region.x * 2 + region.width - app.size.width) <= 1
+    assert abs(region.y * 2 + region.height - app.size.height) <= 1
+
+
+@pytest.mark.asyncio
+async def test_settings_and_keymap_resize_and_scroll_without_reflowing_editor(tmp_path: Path) -> None:
+    app = GhostwriterApp()
+    app.store = DraftStore(tmp_path / "draft.json")
+
+    async with app.run_test(size=(180, 50)) as pilot:
         await pilot.pause()
-        assert isinstance(app.screen, CommandPalette)
+        editor_pane = app.query_one("#editor-pane")
+        original_region = editor_pane.region
+        await pilot.press("f2")
+        assert_centered_dialog(app)
+        assert editor_pane.region == original_region
+        wide_dialog = app.screen.query_one(".settings-dialog").region
+        assert wide_dialog.width > 100 and wide_dialog.height > 22
+        await pilot.resize_terminal(100, 50)
+        await pilot.pause()
+        assert app.default_screen.has_class("stacked")
+        assert app.screen.has_class("settings-compact")
+        assert app.screen.query_one(".settings-dialog").region.width < wide_dialog.width
+        await pilot.resize_terminal(52, 18)
+        await pilot.pause()
+        assert_centered_dialog(app)
+        choices = app.screen.query_one(OptionList)
+        assert choices.max_scroll_y > 0
+        await pilot.press("pagedown")
+        assert choices.scroll_y > 0
+        await pilot.press("escape")
+        assert app.default_screen.has_class("stacked")
+        assert app.query_one("#settings-menu").region.right == editor_pane.region.right
+        settings_button = app.query_one("#settings-menu")
+        assert settings_button.region.y == app.query_one("#copy").region.y
+        toolbar = app.query_one("#actions")
+        assert toolbar.max_scroll_x > 0
+        settings_region = settings_button.region
+        app.query_one("#clear").focus()
+        await pilot.pause(delay=0.15)
+        assert toolbar.scroll_x > 0
+        assert settings_button.region == settings_region
+
+        await pilot.press("f2", "k", "e", "y")
+        settings = app.screen
+        search = settings.query_one(Input)
+        await pilot.press("enter")
+        await pilot.pause()
+        assert isinstance(app.screen, KeymapScreen)
+        assert_centered_dialog(app)
+        assert not app.default_screen.query("HelpPanel, KeyPanel")
+        keymap = app.screen.query_one("#keymap-scroll", VerticalScroll)
+        table = app.screen.query_one("#keymap-table", Static).content
+        assert any(cell.plain == "Copy prompt" for cell in table.columns[1].cells)
+        assert any(cell.plain == "Select all" for cell in table.columns[1].cells)
+        assert app.focused is keymap
+        assert keymap.max_scroll_y > 0
+        await pilot.press("pagedown")
+        assert keymap.scroll_y > 0
+        await pilot.resize_terminal(180, 50)
+        await pilot.pause()
+        assert_centered_dialog(app)
+        assert not app.screen.has_class("settings-compact")
+        await pilot.click("#settings-back")
+        assert app.screen is settings
+        assert_centered_dialog(app)
+        assert not settings.has_class("settings-compact")
+        assert search.value == "key"
+        assert app.focused is search
+        await pilot.press("enter", "escape")
+        assert app.screen is settings
+        await pilot.press("escape")
+        assert app.screen is app.default_screen
+        assert editor_pane.region == original_region
+        assert app.focused is app.query_one("#prompt-editor")
 
 
 @pytest.mark.asyncio
@@ -921,7 +1022,7 @@ async def test_layout_uses_aspect_ratio_and_splitter_is_draggable(tmp_path: Path
         await pilot.pause()
         assert not app.screen.has_class("stacked")
         original_width = app._horizontal_split
-        original_height = app._prompt_split
+        original_toolbar_y = app.query_one("#settings-menu").region.y
         original_editor_cells = app.query_one("#editor-pane").size.width
         original_prompt_cells = app.query_one("#prompt-region").size.height
 
@@ -936,8 +1037,10 @@ async def test_layout_uses_aspect_ratio_and_splitter_is_draggable(tmp_path: Path
         await pilot.hover("#editor-pane", offset=(20, 20))
         await pilot.mouse_up("#height-handle")
         await pilot.pause()
-        assert app._prompt_split < original_height
         assert app.query_one("#prompt-region").size.height < original_prompt_cells
+        settings = app.query_one("#settings-menu")
+        assert settings.region.y < original_toolbar_y
+        assert settings.region.y == app.query_one("#copy").region.y
 
     compact_app = GhostwriterApp()
     compact_app.draft = Draft(text="")
@@ -1069,6 +1172,20 @@ async def test_edit_mode_writes_formatted_file_and_preserves_draft_store(
 
     assert edit_file.read_text(encoding="utf-8") == "Initial buffer @spec.md"
     assert draft_store.load().text == "Persistent draft"
+
+
+@pytest.mark.asyncio
+async def test_quit_in_edit_mode_leaves_original_file_unchanged(tmp_path: Path) -> None:
+    edit_file = tmp_path / "prompt.txt"
+    edit_file.write_text("Original", encoding="utf-8")
+    app = GhostwriterApp(edit_path=edit_file, target_providers=[])
+    app.store = DraftStore(tmp_path / "draft.json")
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        app.query_one("#prompt-editor").load_text("Unsaved edit")
+        await pilot.press("ctrl+q")
+
+    assert edit_file.read_text(encoding="utf-8") == "Original"
 
 
 @pytest.mark.asyncio

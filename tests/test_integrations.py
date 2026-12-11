@@ -158,8 +158,9 @@ async def test_settings_integrations_dialog_is_strictly_opt_in() -> None:
         commands = {cmd.title: cmd for cmd in app.get_system_commands(app.screen)}
         assert "Configure integrations" in commands
 
-        app.action_configure_integrations()
-        await pilot.pause()
+        await pilot.press("f2")
+        settings = app.screen
+        await pilot.press("i", "n", "t", "e", "g", "enter")
         await pilot.pause()
         assert isinstance(app.screen, IntegrationsScreen)
 
@@ -178,6 +179,7 @@ async def test_settings_integrations_dialog_is_strictly_opt_in() -> None:
         await app.workers.wait_for_complete()
         await pilot.pause()
 
+        assert app.screen is settings
         assert agy.actions == ["configure"]
         assert pi.actions == ["unconfigure"]
         assert missing.actions == []

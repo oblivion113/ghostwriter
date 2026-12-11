@@ -96,15 +96,17 @@ Then reload your shell (`source ~/.zshrc`) and start a new `agy` session (an alr
 3. Ghostwriter opens inside the same terminal with your current unsent text loaded. **Target Session** shows `Antigravity ($EDITOR)` along with your active project directory, `@` file search is scoped to that project, and local Antigravity skills (`.agents/skills/` and `~/.gemini/config/skills/`) are loaded for `/skill:` completion.
 4. Compose your prompt: attach files with `@` or `Ctrl+O`, insert `/skill:` or `/prompt:` commands, or press `F4` / `F8` to translate and tidy dictation.
 5. Press **`Ctrl+Enter`** (or click **Return**). Ghostwriter writes the formatted prompt—resolving `@path` references and converting `/skill:<name>` to Antigravity's native `/<name>` syntax—back to `agy` and exits automatically.
-6. You return immediately to `agy` with the full formatted prompt in the unsent input box. Review it and press `Enter` to send. (Press **`Ctrl+Q`** in Ghostwriter if you want to cancel without changing `agy`'s input.)
+6. You return immediately to `agy` with the full formatted prompt in the unsent input box. Review it and press `Enter` to send. To cancel without writing your edits, use **`Ctrl+Q`** instead of **Return**.
 
 > For **Antigravity 2.0** (desktop app) and **Antigravity IDE**, run `ghostwriter` standalone and use **Copy (`F5`)** to paste into the chat input.
 
 ## Quick configuration
 
-### Rewrite API (`F2`)
+Press **`F2`** or click **Settings** on the right side of the Prompt toolbar. Settings opens over the editor and resizes with the terminal pane. Use **Back** or **Esc** from a settings page to return to the menu without losing your place. **Close** or **Esc** at the menu returns to the prompt.
 
-Click **API** or press `F2` to enter a base URL, model, and API key (DeepSeek is preconfigured with thinking disabled for low latency). The key is masked in the form and stored locally with `0600` permissions. To keep keys out of config files, leave the key blank and set:
+### Rewrite API
+
+Use **Settings → Configure rewrite API** to enter a base URL, model, and API key. The default is DeepSeek with thinking disabled; other Chat Completions-compatible endpoints can be configured here. The key is masked in the form and stored locally with `0600` permissions. To keep keys out of config files, leave the key blank and set:
 
 ```bash
 export GHOSTWRITER_API_KEY="your-key"
@@ -141,14 +143,15 @@ Current project files rank first, followed by `searchRoots` in the order listed,
 | `F5` | Copy formatted prompt to clipboard |
 | `Ctrl+O` | Attach files |
 | `Ctrl+R` | Refresh targets, skills, templates, and file index |
-| `Ctrl+S` | Save draft |
-| `F2` | Configure rewrite API |
+| `F2` or `Ctrl+P` | Open Settings |
 | `F3` | Expand `/prompt:` references |
 | `F4` | Translate / tidy (open options) |
 | `F8` | Quick translate / tidy (use last options) |
-| `Ctrl+Q` | Quit (cancels without overwriting in `--edit` mode) |
+| `Ctrl+Q` | Quit (does not write unsaved changes in `--edit` mode) |
 | `Tab` | Accept completion |
-| `Escape` | Dismiss completion or dialog |
+| `Escape` | Go back in Settings, or dismiss the current dialog or completion |
+
+Standalone drafts are saved automatically on normal exit. In `$EDITOR` mode, **Return** writes to the file supplied by the calling tool and exits without sending the prompt. **Quit** leaves that file unchanged.
 
 ## Development
 

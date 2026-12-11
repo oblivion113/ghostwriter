@@ -7,16 +7,15 @@ from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
-from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, Static
 
 from ghostwriter.config import RewriteApiConfig
+from ghostwriter.settings_screens import SettingsPopup
 
 
-class ApiSettingsScreen(ModalScreen[None]):
+class ApiSettingsScreen(SettingsPopup[None]):
     BINDINGS: ClassVar[list[Binding]] = [
         Binding("ctrl+enter", "save", "Save API settings", priority=True),
-        Binding("escape", "cancel", "Cancel"),
     ]
 
     def __init__(
@@ -24,13 +23,12 @@ class ApiSettingsScreen(ModalScreen[None]):
         config: RewriteApiConfig,
         save: Callable[[RewriteApiConfig], None],
     ) -> None:
-        super().__init__()
+        super().__init__("Rewrite API")
         self.config = config
         self.save_config = save
 
-    def compose(self) -> ComposeResult:
-        with VerticalScroll(id="api-settings-dialog"):
-            yield Label("REWRITE API", classes="dialog-title")
+    def compose_body(self) -> ComposeResult:
+        with VerticalScroll(classes="settings-body", can_focus=False):
             yield Static(
                 "Chat Completions-compatible API. Independent of the target session.",
                 classes="dialog-help",
@@ -49,10 +47,12 @@ class ApiSettingsScreen(ModalScreen[None]):
             )
             with Horizontal(classes="dialog-actions"):
                 yield Button(
-                    "Save", id="api-save", classes="tool-button primary-action",
-                    compact=True, flat=True,
+                    "Save",
+                    id="api-save",
+                    classes="tool-button primary-action",
+                    compact=True,
+                    flat=True,
                 )
-                yield Button("Cancel", id="api-cancel", classes="tool-button", compact=True, flat=True)
 
     def on_mount(self) -> None:
         self.query_one("#api-key", Input).focus()
@@ -60,19 +60,17 @@ class ApiSettingsScreen(ModalScreen[None]):
     @on(Button.Pressed, "#api-save")
     def action_save(self) -> None:
         data = self.config.to_dict()
-        data.update({
-            "baseUrl": self.query_one("#api-base-url", Input).value,
-            "model": self.query_one("#api-model", Input).value,
-            "apiKey": self.query_one("#api-key", Input).value,
-        })
+        data.update(
+            {
+                "baseUrl": self.query_one("#api-base-url", Input).value,
+                "model": self.query_one("#api-model", Input).value,
+                "apiKey": self.query_one("#api-key", Input).value,
+            }
+        )
         try:
             config = RewriteApiConfig.from_dict(data)
             self.save_config(config)
         except (OSError, TypeError, ValueError) as error:
             self.notify(f"Could not save API settings: {error}", severity="error")
             return
-        self.dismiss(None)
-
-    @on(Button.Pressed, "#api-cancel")
-    def action_cancel(self) -> None:
-        self.dismiss(None)
+        self.dismiss()

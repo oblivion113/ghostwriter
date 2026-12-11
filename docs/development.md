@@ -31,7 +31,7 @@ Tests isolate app state and mock HTTP; they need no real credentials or running 
 
 - Missing Pi target: check `pi list`, `/ghostwriter-status`, the registry under `<Pi agent dir>/run/ghostwriter/`, and **Ctrl+R**.
 - Rejected injection: refresh after a session, working-directory, or process change. Target validation intentionally rejects stale requests.
-- Rewrite errors: open **API / F2**. Check the key, endpoint, model, account balance, and context/output limits. Pi credentials are not used.
+- Rewrite errors: open **Settings → Configure rewrite API**. Check the key, endpoint, model, account balance, and context/output limits. Pi credentials are not used.
 - Terminal input: use a terminal with mouse reporting and bracketed paste. Multiplexers must pass these events through.
 
 ## Changes and releases

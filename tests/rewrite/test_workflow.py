@@ -89,8 +89,7 @@ async def test_missing_key_leaves_original_draft_and_app_alive(
         await pilot.pause()
         assert app.query_one("#prompt-editor", TextArea).text == "Original draft"
         assert not app.query_one("#rewrite", Button).disabled
-        app.action_save()
-        assert app.store.load().text == "Original draft"
+    assert app.store.load().text == "Original draft"
 
 
 @pytest.mark.asyncio
