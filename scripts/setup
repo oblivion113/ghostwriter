@@ -4,27 +4,147 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
-for command in uv npm pi; do
-  if ! command -v "$command" >/dev/null 2>&1; then
-    printf 'Required command not found: %s\n' "$command" >&2
-    exit 1
-  fi
+usage() {
+  cat <<'EOF'
+Usage: ./scripts/setup [options]
+
+Install Ghostwriter (ghostwriter, ghostwriter-agy, ghostwriter-edit) and
+optionally configure detected coding-tool integrations (Pi, Antigravity CLI).
+Nothing is configured for external tools unless you explicitly opt in.
+
+Options:
+  --list                Detect installed harnesses and print their status without changing anything
+  --with <id>           Configure a specific harness non-interactively (repeatable: pi, antigravity)
+  --skip-integrations   Install Ghostwriter CLI only; skip harness integration prompts
+  -h, --help            Show this help message
+EOF
+}
+
+list_only=0
+skip_integrations=0
+selected_harnesses=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --list)
+      list_only=1
+      shift
+      ;;
+    --skip-integrations)
+      skip_integrations=1
+      shift
+      ;;
+    --with)
+      if [[ $# -lt 2 ]]; then
+        printf 'Missing harness id after --with\n' >&2
+        exit 2
+      fi
+      selected_harnesses+=("$2")
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      printf 'Unknown option: %s\n' "$1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
 done
 
-printf 'Setting up Python environment...\n'
-uv sync --dev
+if ! command -v uv >/dev/null 2>&1; then
+  printf 'Required command not found: uv\n' >&2
+  exit 1
+fi
 
-printf 'Installing TypeScript development dependencies...\n'
-npm ci
+run_integrations() {
+  uv run python -c 'import sys; from ghostwriter.integrations import run_cli; raise SystemExit(run_cli(sys.argv[1:]))' "$@"
+}
 
-printf 'Building Python and Pi packages...\n'
-./scripts/build
+if [[ "$list_only" -eq 1 ]]; then
+  run_integrations list
+  exit 0
+fi
 
-printf 'Installing the Ghostwriter command...\n'
+printf 'Installing Ghostwriter CLI commands (ghostwriter, ghostwriter-agy, ghostwriter-edit)...\n'
 uv tool install --force --editable "$root"
 
-printf 'Installing the Pi extension package...\n'
-./scripts/install-pi-extension
+if [[ "$skip_integrations" -eq 1 ]]; then
+  printf '\nSetup complete. Start Ghostwriter with: ghostwriter\n'
+  printf 'Configure tool integrations anytime from Settings -> Configure integrations.\n'
+  exit 0
+fi
+
+configure_one() {
+  local harness_id="$1"
+  if [[ "$harness_id" == "pi" ]] && command -v npm >/dev/null 2>&1; then
+    if [[ ! -d "$root/node_modules" ]]; then
+      printf 'Installing TypeScript dependencies for Pi extension...\n'
+      npm ci
+    fi
+    printf 'Building Pi extension...\n'
+    npm run build
+  fi
+  run_integrations configure "$harness_id"
+}
+
+if [[ "${#selected_harnesses[@]}" -gt 0 ]]; then
+  for harness_id in "${selected_harnesses[@]}"; do
+    configure_one "$harness_id"
+  done
+  printf '\nSetup complete. Start Ghostwriter with: ghostwriter\n'
+  exit 0
+fi
+
+printf '\nDetecting installed coding tools...\n'
+run_integrations list
+
+if [[ ! -t 0 ]]; then
+  printf '\nNon-interactive shell detected; skipping automatic harness configuration.\n'
+  printf 'Re-run with --with <id> (for example: ./scripts/setup --with antigravity) or use Settings -> Configure integrations.\n'
+  exit 0
+fi
+
+mapfile_entries=()
+while IFS=$'\t' read -r harness_id harness_name detected configured summary; do
+  [[ -n "$harness_id" ]] && mapfile_entries+=("$harness_id"$'\t'"$harness_name"$'\t'"$detected"$'\t'"$configured"$'\t'"$summary")
+done < <(
+  uv run python -c '
+import json
+from ghostwriter.integrations import detect_integrations
+for _, status in detect_integrations():
+    print(f"{status.id}\t{status.name}\t{int(status.detected)}\t{int(status.configured)}\t{status.summary}")
+'
+)
+
+found_any=0
+for entry in "${mapfile_entries[@]}"; do
+  IFS=$'\t' read -r harness_id harness_name detected configured summary <<<"$entry"
+  if [[ "$detected" -ne 1 ]]; then
+    continue
+  fi
+  found_any=1
+  printf '\n%s — %s\n' "$harness_name" "$summary"
+  if [[ "$configured" -eq 1 ]]; then
+    read -r -p "Already configured. Re-apply configuration for $harness_name? [y/N] " reply
+  else
+    read -r -p "Configure $harness_name integration now? [y/N] " reply
+  fi
+  case "$reply" in
+    y|Y|yes|YES)
+      configure_one "$harness_id"
+      ;;
+    *)
+      printf 'Skipped %s.\n' "$harness_name"
+      ;;
+  esac
+done
+
+if [[ "$found_any" -eq 0 ]]; then
+  printf '\nNo supported coding harnesses were detected on PATH. You can still use Ghostwriter standalone with Copy (F5).\n'
+fi
 
 printf '\nSetup complete. Start Ghostwriter with: ghostwriter\n'
-printf 'Restart Pi or run /reload before selecting a Pi session.\n'
+printf 'You can also manage integrations anytime inside Ghostwriter via Settings -> Configure integrations.\n'

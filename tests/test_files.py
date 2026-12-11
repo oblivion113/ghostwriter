@@ -10,44 +10,10 @@ from ghostwriter.files import (
     FileCompletion,
     FileSearchIndex,
     build_file_index,
-    existing_paths,
     find_file_completions,
     find_system_file_completions,
     read_text_preview,
 )
-
-
-def test_existing_paths_accepts_unescaped_path_with_spaces(tmp_path: Path) -> None:
-    source = tmp_path / "notes with spaces.md"
-    source.write_text("notes", encoding="utf-8")
-
-    assert existing_paths(str(source)) == [source]
-
-
-def test_existing_paths_accepts_directories(tmp_path: Path) -> None:
-    source = tmp_path / "reference notes"
-    source.mkdir()
-
-    assert existing_paths(str(source)) == [source]
-
-
-@pytest.mark.parametrize("text", [
-    "这是一段语音输入。" * 10_000,
-    "A long transcription with spaces. " * 10_000,
-    "x" * 100_000,
-    "line\n" * 10_000,
-    "invalid\0path", "~ghostwriter-user-does-not-exist/file", "", "  ",
-])
-def test_pasted_prose_is_not_a_path(text: str) -> None:
-    assert existing_paths(text) == []
-
-
-def test_path_probe_errors_fall_back_to_text(monkeypatch: pytest.MonkeyPatch) -> None:
-    def denied(self: Path) -> None:
-        raise PermissionError("Access denied")
-
-    monkeypatch.setattr(Path, "stat", denied)
-    assert existing_paths("/private/example") == []
 
 
 def test_text_preview_returns_raw_source(tmp_path: Path) -> None:

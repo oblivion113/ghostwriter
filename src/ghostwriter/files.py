@@ -3,7 +3,6 @@ from __future__ import annotations
 import fnmatch
 import heapq
 import os
-import shlex
 import shutil
 import stat
 import subprocess
@@ -12,7 +11,6 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
-from urllib.parse import unquote, urlparse
 
 from .system_search import search_system_file_index
 
@@ -87,51 +85,6 @@ class IndexedFileEntry:
 
 def looks_like_image(path: Path) -> bool:
     return path.suffix.lower() in IMAGE_SUFFIXES
-
-
-def parse_paths(value: str) -> list[Path]:
-    value = value.strip()
-    if not value:
-        return []
-    try:
-        parts = shlex.split(value)
-    except ValueError:
-        parts = [value]
-
-    paths: list[Path] = []
-    for part in parts:
-        if part.startswith("file://"):
-            part = unquote(urlparse(part).path)
-        paths.append(Path(part).expanduser())
-    return paths
-
-
-def _is_attachable_path(path: Path) -> bool:
-    try:
-        mode = path.stat().st_mode
-    except (OSError, ValueError):
-        # Pasted prose may exceed filesystem limits or contain invalid path characters.
-        return False
-    return stat.S_ISREG(mode) or stat.S_ISDIR(mode)
-
-
-def existing_paths(value: str) -> list[Path]:
-    """Recognize pasted paths without rejecting ordinary text of any length."""
-    if not value.strip() or "\0" in value:
-        return []
-    try:
-        paths = parse_paths(value)
-        if paths and all(_is_attachable_path(path) for path in paths):
-            return paths
-
-        # Some terminals paste an unescaped path containing spaces.
-        whole = value.strip()
-        if whole.startswith("file://"):
-            whole = unquote(urlparse(whole).path)
-        whole_path = Path(whole).expanduser()
-        return [whole_path] if _is_attachable_path(whole_path) else []
-    except (OSError, RuntimeError, ValueError):
-        return []
 
 
 def choose_native_paths(*, multiple: bool = True, title: str = "Attach files") -> list[Path]:

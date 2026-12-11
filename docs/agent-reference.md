@@ -6,7 +6,8 @@ Ghostwriter is a terminal input editor with direct API rewriting. Delivery suppo
 
 - `app.py`: Textual UI and orchestration
 - `model.py`, `storage.py`, `config.py`, `clipboard.py`: draft state, `@path` serialization, persistence, settings, clipboard
-- `targets.py`: target/provider contracts; `pi.py`: Pi socket implementation
+- `targets.py`: target/provider contracts; `pi.py`: Pi socket implementation; `editor_target.py`: `$EDITOR` mode target and local skill discovery
+- `integrations.py`, `integration_screens.py`: extensible harness detection and opt-in configuration (shared by `./scripts/setup` and Settings UI)
 - `rewrite/`: streaming Chat Completions client, prompts, attachment protection, review, key configuration
 - `files.py`, `system_search.py`, `completions.py`: multi-root `fd`/`rg`/Python indexing, in-memory fuzzy search, completions
 - `prompt_templates.py`, `prompt_screens.py`: reusable prompts
@@ -30,5 +31,5 @@ Tests must not use real keys, modify user configuration, or contact live session
 - Rewrite APIs and delivery targets remain independent.
 - Attachment markers are protected before API calls; file contents stay local.
 - Failed/incomplete API results preserve the draft; history is workflow-local.
-- Long pasted prose falls back to text when path probing fails.
+- Pasting always inserts literal text with no character cutoff.
 - Keep documentation short; detailed contracts belong beside their implementation or in focused references.

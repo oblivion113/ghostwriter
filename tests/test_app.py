@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 
 import pytest
@@ -58,7 +59,7 @@ async def test_adding_file_inserts_marker_at_cursor(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_pasting_file_path_into_prompt_creates_attachment(tmp_path: Path) -> None:
+async def test_pasting_file_path_inserts_literal_text_without_attaching(tmp_path: Path) -> None:
     source = tmp_path / "context notes.md"
     source.write_text("context", encoding="utf-8")
     app = GhostwriterApp()
@@ -68,14 +69,11 @@ async def test_pasting_file_path_into_prompt_creates_attachment(tmp_path: Path) 
     async with app.run_test(size=(120, 40)) as pilot:
         editor = app.query_one("#prompt-editor")
         editor.cursor_location = (0, len(editor.text))
-        editor.post_message(events.Paste(str(source)))
+        app.post_message(events.Paste(str(source)))
         await pilot.pause()
 
-        assert len(app.draft.attachments) == 1
-        attachment = app.draft.attachments[0]
-        assert attachment.kind == "file"
-        assert attachment.editor_token in editor.text
-        assert attachment.editor_token == f"@{source.as_posix()}"
+        assert app.draft.attachments == []
+        assert editor.text == f"Review: {source}"
 
 
 @pytest.mark.asyncio
@@ -1039,8 +1037,13 @@ async def test_copy_button_copies_formatted_prompt_with_resolved_paths(
 @pytest.mark.asyncio
 async def test_edit_mode_writes_formatted_file_and_preserves_draft_store(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    edit_file = tmp_path / "agy-prompt.txt"
+    monkeypatch.chdir(tmp_path)
+    for key in list(os.environ):
+        if key.startswith("ANTIGRAVITY_"):
+            monkeypatch.delenv(key, raising=False)
+    edit_file = tmp_path / "prompt.txt"
     edit_file.write_text("Initial buffer ", encoding="utf-8")
     attached = tmp_path / "spec.md"
     attached.write_text("spec", encoding="utf-8")
@@ -1051,8 +1054,11 @@ async def test_edit_mode_writes_formatted_file_and_preserves_draft_store(
     app.store = draft_store
 
     async with app.run_test(size=(120, 40)) as pilot:
-        app._project_root = lambda: tmp_path
         editor = app.query_one("#prompt-editor")
+        target = app._selected_target()
+        assert target is not None
+        assert target.cwd == tmp_path.resolve()
+        assert "External Editor" in target.summary
         assert editor.text == "Initial buffer "
         assert app.query_one("#inject").label.plain == "Return"
         editor.cursor_location = (0, len(editor.text))
@@ -1063,6 +1069,79 @@ async def test_edit_mode_writes_formatted_file_and_preserves_draft_store(
 
     assert edit_file.read_text(encoding="utf-8") == "Initial buffer @spec.md"
     assert draft_store.load().text == "Persistent draft"
+
+
+@pytest.mark.asyncio
+async def test_antigravity_edit_mode_discovers_local_skills_and_formats_slash_commands(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".git").mkdir()
+    visible_skill = tmp_path / ".agents" / "skills" / "blueprint" / "SKILL.md"
+    hidden_skill = tmp_path / ".agents" / "skills" / "internal" / "SKILL.md"
+    visible_skill.parent.mkdir(parents=True)
+    hidden_skill.parent.mkdir(parents=True)
+    visible_skill.write_text(
+        "---\nname: blueprint\ndescription: Analyze architecture\n---\nBody",
+        encoding="utf-8",
+    )
+    hidden_skill.write_text(
+        "---\nname: internal\ndescription: Hidden\ndisable-slash-command: true\n---\nBody",
+        encoding="utf-8",
+    )
+    edit_file = tmp_path / "agy-prompt.txt"
+    edit_file.write_text("", encoding="utf-8")
+    attached = tmp_path / "main.py"
+    attached.write_text("pass", encoding="utf-8")
+
+    app = GhostwriterApp(edit_path=edit_file, edit_caller="antigravity")
+    app.store = DraftStore(tmp_path / "draft.json")
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        target = app._selected_target()
+        assert target is not None
+        assert target.integration_name == "Antigravity"
+        assert "Antigravity ($EDITOR)" in target.summary
+        skill_names = [skill.name for skill in target.skills]
+        assert "blueprint" in skill_names
+        assert "internal" not in skill_names
+
+        editor = app.query_one("#prompt-editor")
+        editor.load_text("Run /skill:blueprint on ")
+        editor.cursor_location = (0, len(editor.text))
+        app._add_attachment(attached)
+        await pilot.click("#inject")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+    assert edit_file.read_text(encoding="utf-8") == "Run /blueprint on @main.py"
+
+
+def test_ensure_tty_stdio_rebinds_piped_stderr_to_stdout_tty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ghostwriter import _ensure_tty_stdio
+
+    duped: list[tuple[int, int]] = []
+    monkeypatch.setattr("ghostwriter.os.name", "posix")
+    monkeypatch.setattr("ghostwriter.os.isatty", lambda fd: fd in {0, 1})
+    monkeypatch.setattr("ghostwriter.os.dup2", lambda src, dst: duped.append((src, dst)))
+
+    class FakeStream:
+        def __init__(self, fd: int) -> None:
+            self._fd = fd
+
+        def fileno(self) -> int:
+            return self._fd
+
+    monkeypatch.setattr("ghostwriter.sys.__stdin__", FakeStream(0))
+    monkeypatch.setattr("ghostwriter.sys.__stdout__", FakeStream(1))
+    monkeypatch.setattr("ghostwriter.sys.__stderr__", FakeStream(2))
+
+    _ensure_tty_stdio()
+
+    assert duped == [(1, 2)]
 
 
 @pytest.mark.asyncio

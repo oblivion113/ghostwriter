@@ -227,6 +227,7 @@ Footer {
 }
 
 ApiSettingsScreen,
+IntegrationsScreen,
 PromptTemplateScreen,
 RewriteConfigScreen,
 RewriteReviewScreen {
@@ -235,6 +236,7 @@ RewriteReviewScreen {
 }
 
 #api-settings-dialog,
+#integrations-dialog,
 #prompt-template-dialog,
 #rewrite-config-dialog,
 #rewrite-review-dialog {
@@ -271,9 +273,22 @@ RewriteReviewScreen {
 }
 
 #api-settings-dialog,
+#integrations-dialog,
 #rewrite-config-dialog {
     height: auto;
     max-height: 95%;
+}
+
+.integration-checkbox {
+    height: 1;
+    margin-top: 1;
+}
+
+.integration-detail {
+    height: auto;
+    color: #9199a6;
+    margin-left: 4;
+    margin-bottom: 1;
 }
 
 #rewrite-review-dialog {

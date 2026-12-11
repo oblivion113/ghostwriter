@@ -55,17 +55,19 @@ from .config import (
     open_config_file,
     open_desktop_path,
 )
+from .editor_target import EditorTargetProvider, discover_local_skills
 from .files import (
     FileCompletion,
     FileSearchIndex,
     can_search_system_files,
     choose_native_paths,
-    existing_paths,
     find_file_completions,
     find_system_file_completions,
     looks_like_image,
     read_text_preview,
 )
+from .integration_screens import IntegrationsScreen
+from .integrations import HarnessIntegration, default_integrations, detect_integrations
 from .model import (
     Attachment,
     Draft,
@@ -241,12 +243,6 @@ class PromptTextArea(TextArea):
                     line.stylize(template_style, match.start(), match.end())
         return line
 
-    def _on_paste(self, event: events.Paste) -> None:
-        app = self.app
-        if isinstance(app, GhostwriterApp) and app._attach_pasted_paths(event.text):
-            event.stop()
-            event.prevent_default()
-
     def _on_key(self, event: events.Key) -> None:
         app = self.app
         if isinstance(app, GhostwriterApp) and app._handle_completion_key(event.key):
@@ -291,20 +287,32 @@ class GhostwriterApp(App[None]):
         initial_paths: list[Path] | None = None,
         *,
         edit_path: Path | None = None,
+        edit_caller: str | None = None,
         config_store: ConfigStore | None = None,
         target_providers: Sequence[TargetProvider] | None = None,
+        integrations: Sequence[HarnessIntegration] | None = None,
     ) -> None:
         super().__init__()
         for theme_name in set(self.available_themes) - self.COMFORTABLE_THEMES:
             self.unregister_theme(theme_name)
         self.edit_path = edit_path.expanduser() if edit_path is not None else None
+        self.edit_caller = edit_caller
         self.store = DraftStore()
         self.config_store = config_store or ConfigStore()
         self.draft = self._load_initial_draft()
         self.config = self.config_store.load()
         self.theme = self.config.ui.theme
-        self.target_providers = (
-            tuple(target_providers) if target_providers is not None else (PiBridgeClient(),)
+        self.target_providers: tuple[TargetProvider, ...]
+        if target_providers is not None:
+            self.target_providers = tuple(target_providers)
+        elif self.edit_path is not None:
+            self.target_providers = (
+                EditorTargetProvider(self.edit_path, caller=self.edit_caller),
+            )
+        else:
+            self.target_providers = (PiBridgeClient(),)
+        self.integrations = (
+            tuple(integrations) if integrations is not None else default_integrations()
         )
         self.targets: dict[str, Target] = {}
         self.selected_target_id: str | None = None
@@ -332,6 +340,8 @@ class GhostwriterApp(App[None]):
         self._file_index_building_root: Path | None = None
         self._system_completion_cache: dict[tuple[Path, str], list[FileCompletion]] = {}
         self._system_completion_timer: Timer | None = None
+        self._local_skills_root: Path | None = None
+        self._local_skills: tuple[Skill, ...] = ()
         self._attachment_counts: dict[str, int] = {}
         self._stacked = False
         self._horizontal_split = 0.74
@@ -358,6 +368,11 @@ class GhostwriterApp(App[None]):
             "Configure rewrite API",
             "Set the API key, base URL, and model",
             self.action_configure_api,
+        )
+        yield SystemCommand(
+            "Configure integrations",
+            "Detect installed coding tools (Pi, Antigravity) and choose which to configure",
+            self.action_configure_integrations,
         )
         yield SystemCommand(
             "Open config",
@@ -611,6 +626,56 @@ class GhostwriterApp(App[None]):
             return
         self.push_screen(ApiSettingsScreen(api, self._save_api_settings))
 
+    def action_configure_integrations(self) -> None:
+        self.run_worker(
+            self._configure_integrations(),
+            exclusive=True,
+            group="integrations",
+        )
+
+    async def _configure_integrations(self) -> None:
+        detected = await asyncio.to_thread(detect_integrations, self.integrations)
+        desired = await self.push_screen_wait(
+            IntegrationsScreen([status for _, status in detected])
+        )
+        if desired is None:
+            return
+
+        changes = [
+            (integration, desired[status.id])
+            for integration, status in detected
+            if status.detected and status.id in desired and desired[status.id] != status.configured
+        ]
+        if not changes:
+            self._set_status("No integration changes selected")
+            return
+
+        self._set_status("Applying integration changes…")
+
+        def apply_all() -> list[tuple[str, str | None, str | None]]:
+            outcomes: list[tuple[str, str | None, str | None]] = []
+            for integration, enable in changes:
+                try:
+                    message = integration.configure() if enable else integration.unconfigure()
+                except (OSError, RuntimeError, TypeError, ValueError) as error:
+                    outcomes.append((integration.name, None, str(error)))
+                else:
+                    outcomes.append((integration.name, message, None))
+            return outcomes
+
+        outcomes = await asyncio.to_thread(apply_all)
+        errors = 0
+        for name, message, error in outcomes:
+            if error is not None:
+                errors += 1
+                self.notify(f"{name}: {error}", severity="error")
+            elif message is not None:
+                self.notify(message)
+        self.action_refresh_targets()
+        self._set_status(
+            "Integration setup finished with errors" if errors else "Integrations updated"
+        )
+
     def _save_api_settings(self, api: RewriteApiConfig) -> None:
         current = self.config_store.reload()
         updated = replace(current, rewrite=replace(current.rewrite, api=api))
@@ -786,17 +851,6 @@ class GhostwriterApp(App[None]):
         if failures:
             self.notify("\n".join(failures), severity="error")
         self.query_one("#prompt-editor", TextArea).focus()
-
-    def _attach_pasted_paths(self, value: str) -> bool:
-        paths = existing_paths(value)
-        if not paths:
-            return False
-        editor = self.query_one("#prompt-editor", TextArea)
-        if not editor.selection.is_empty:
-            result = editor.replace("", *editor.selection, maintain_selection_offset=False)
-            editor.move_cursor(result.end_location)
-        self._add_paths(paths)
-        return True
 
     def _open_file_picker(self) -> None:
         def choose() -> None:
@@ -1227,12 +1281,24 @@ class GhostwriterApp(App[None]):
         )
         self._show_named_completions("slash", candidates, "/", token_suffix=":")
 
+    def _available_skills(self) -> Sequence[Skill]:
+        target = self._selected_target()
+        if target is not None:
+            return target.skills
+        root = self._project_root()
+        if self._local_skills_root != root:
+            self._local_skills_root = root
+            self._local_skills = discover_local_skills(
+                root,
+                include_global=not self.is_headless,
+            )
+        return self._local_skills
+
     def _update_skill_completions(self) -> None:
         context = self._completion_context("skill")
-        target = self._selected_target()
         candidates = (
-            filter_named_completions(context.query, target.skills)
-            if context is not None and target is not None
+            filter_named_completions(context.query, self._available_skills())
+            if context is not None
             else []
         )
         self._show_named_completions("skill", candidates, "/skill:")
@@ -1475,13 +1541,21 @@ class GhostwriterApp(App[None]):
         if not copied:
             self.copy_to_clipboard(serialized)
         self._set_status(f"Copied formatted prompt ({len(serialized)} chars)")
-        self.notify("Copied formatted prompt to clipboard. Paste it into Antigravity or any CLI.")
+        self.notify("Copied formatted prompt to clipboard.")
 
     async def _inject(self) -> None:
         if self.edit_path is not None:
             try:
                 serialized = self._serialize_current_draft()
-                self._write_edit_file(serialized)
+                target = self._selected_target()
+                if target is not None:
+                    await target.inject(
+                        text=serialized,
+                        draft_id=self.draft.id,
+                        revision=self.draft.revision,
+                    )
+                else:
+                    self._write_edit_file(serialized)
             except (OSError, ValueError) as error:
                 self.notify(str(error), severity="error")
                 return
@@ -1654,6 +1728,8 @@ class GhostwriterApp(App[None]):
             self.config.prompt_templates.directory
         )
         self._invalidate_file_index()
+        self._local_skills_root = None
+        self._local_skills = ()
         target_select = self.query_one("#target", Select)
         previous = self.selected_target_id
         self.targets = {}
@@ -1746,6 +1822,8 @@ class GhostwriterApp(App[None]):
 
     @on(Select.Changed, "#target")
     def target_changed(self, event: Select.Changed) -> None:
+        if event.value == self.NO_TARGET_ID and self.targets:
+            return
         target_id = None if event.value is Select.NULL else str(event.value)
         self.selected_target_id = target_id if target_id in self.targets else None
         self._cancel_system_completion_search()

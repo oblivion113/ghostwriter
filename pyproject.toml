@@ -25,6 +25,8 @@ dependencies = [
 
 [project.scripts]
 ghostwriter = "ghostwriter:main"
+ghostwriter-edit = "ghostwriter:main_edit"
+ghostwriter-agy = "ghostwriter:main_antigravity_edit"
 
 [build-system]
 requires = ["uv_build>=0.12.3,<0.13.0"]
