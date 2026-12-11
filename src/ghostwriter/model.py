@@ -168,3 +168,74 @@ class Draft:
             id=str(data.get("id") or uuid4().hex),
             revision=int(data.get("revision", 0)),
         )
+
+
+def _relative_or_absolute_path(path: Path, cwd: Path) -> str:
+    resolved = path.expanduser().resolve()
+    try:
+        return resolved.relative_to(cwd.expanduser().resolve()).as_posix()
+    except ValueError:
+        return resolved.as_posix()
+
+
+def format_file_reference(path: Path, cwd: Path) -> str:
+    """Format a path as an @reference relative to cwd, quoting paths with whitespace."""
+    resolved = path.expanduser().resolve()
+    value = _relative_or_absolute_path(resolved, cwd)
+    if resolved.is_dir() and not value.endswith("/"):
+        value += "/"
+    if '"' in value or "\n" in value or "\r" in value:
+        raise ValueError(f"File references cannot safely represent this path: {value!r}")
+    return f'@"{value}"' if any(character.isspace() for character in value) else f"@{value}"
+
+
+def serialize_draft(draft: Draft, cwd: Path) -> str:
+    """Serialize a draft with @path attachment references, preserving text formatting."""
+    text = draft.text.rstrip()
+    inline_ids: set[str] = set()
+    replacements: list[tuple[str, str]] = []
+    for attachment in sorted(
+        draft.attachments,
+        key=lambda item: len(item.editor_token),
+        reverse=True,
+    ):
+        if attachment.editor_token not in text:
+            continue
+        placeholder = f"__GW_SERIALIZED_ATTACHMENT_{attachment.id}__"
+        text = text.replace(attachment.editor_token, placeholder)
+        replacements.append((placeholder, format_file_reference(attachment.source, cwd)))
+        inline_ids.add(attachment.id)
+    for placeholder, reference in replacements:
+        text = text.replace(placeholder, reference)
+
+    orphaned_references = [
+        format_file_reference(attachment.source, cwd)
+        for attachment in draft.attachments
+        if attachment.id not in inline_ids
+    ]
+    if not orphaned_references:
+        return text
+
+    attachment_block = "Referenced attachments:\n" + "\n".join(
+        f"- {reference}" for reference in orphaned_references
+    )
+    return f"{text}\n\n{attachment_block}" if text else attachment_block
+
+
+def count_attachment_references(text: str, attachments: list[Attachment]) -> dict[str, int]:
+    """Count non-overlapping occurrences of each attachment token, longest token first."""
+    if not attachments or not text:
+        return {attachment.id: 0 for attachment in attachments}
+    remaining = text
+    counts: dict[str, int] = {}
+    for attachment in sorted(
+        attachments,
+        key=lambda item: len(item.editor_token),
+        reverse=True,
+    ):
+        token = attachment.editor_token
+        occurrences = remaining.count(token)
+        counts[attachment.id] = occurrences
+        if occurrences:
+            remaining = remaining.replace(token, f"\0{attachment.id}\0")
+    return counts

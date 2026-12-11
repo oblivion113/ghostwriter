@@ -1,15 +1,16 @@
 # Agent Reference
 
-Ghostwriter is a terminal input editor with direct API rewriting. Pi delivery is implemented; Antigravity is not. This page is a repository map, not automatically loaded harness context.
+Ghostwriter is a terminal input editor with direct API rewriting. Delivery supports Pi socket injection, clipboard copy (`F5`), and `$EDITOR` mode (`--edit`, compatible with Antigravity CLI `Ctrl+G`). This page is a repository map, not automatically loaded harness context.
 
 ## Code
 
 - `app.py`: Textual UI and orchestration
-- `model.py`, `storage.py`, `config.py`: draft state, persistence, settings
-- `targets.py`: target/provider contracts; `pi.py`: current implementation
-- `rewrite/`: API client, prompts, attachment protection, review, key configuration
-- `files.py`, `system_search.py`, `completions.py`: bounded search and completions
+- `model.py`, `storage.py`, `config.py`, `clipboard.py`: draft state, `@path` serialization, persistence, settings, clipboard
+- `targets.py`: target/provider contracts; `pi.py`: Pi socket implementation
+- `rewrite/`: streaming Chat Completions client, prompts, attachment protection, review, key configuration
+- `files.py`, `system_search.py`, `completions.py`: multi-root `fd`/`rg`/Python indexing, in-memory fuzzy search, completions
 - `prompt_templates.py`, `prompt_screens.py`: reusable prompts
+- `wrapping.py`: single-pass CJK-aware soft wrapping
 - `extensions/ghostwriter.ts`: Pi registry and editor bridge
 
 Paths above are under `src/ghostwriter/` unless stated otherwise. Read [architecture.md](architecture.md) for boundaries and [pi-bridge.md](pi-bridge.md) before changing Pi integration.

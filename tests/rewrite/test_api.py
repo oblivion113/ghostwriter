@@ -165,3 +165,87 @@ async def test_cancelled_request_does_not_commit_history() -> None:
         await task
     assert len(session.messages) == 1
     await session.close()
+
+
+@pytest.mark.asyncio
+async def test_prompt_stream_parses_sse_deltas_and_commits_history() -> None:
+    sse_body = (
+        'data: {"choices":[{"delta":{"content":"Hello "},"finish_reason":null}]}\n\n'
+        ': keepalive\n\n'
+        'data: {"choices":[{"delta":{"content":"world!"},"finish_reason":null}]}\n\n'
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+        "data: [DONE]\n\n"
+    )
+    requests: list[dict] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=sse_body.encode("utf-8"),
+        )
+
+    deltas: list[str] = []
+    session = ChatSession(
+        RewriteApiConfig(api_key="test"),
+        "system",
+        transport=httpx.MockTransport(handle),
+    )
+    try:
+        result = await session.prompt_stream("Draft", on_delta=deltas.append)
+        assert result == "Hello world!"
+        assert deltas == ["Hello ", "world!"]
+        assert requests[0]["stream"] is True
+        assert session.messages[-1] == {"role": "assistant", "content": "Hello world!"}
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
+async def test_prompt_stream_rejects_truncated_and_falls_back_to_json() -> None:
+    truncated_sse = (
+        'data: {"choices":[{"delta":{"content":"Cut off"},"finish_reason":"length"}]}\n\n'
+        "data: [DONE]\n\n"
+    )
+    calls = 0
+
+    def handle(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content=truncated_sse.encode("utf-8"),
+            )
+        return completion("JSON fallback")
+
+    session = ChatSession(
+        RewriteApiConfig(api_key="test"),
+        "system",
+        transport=httpx.MockTransport(handle),
+    )
+    try:
+        with pytest.raises(RewriteApiError, match="truncated"):
+            await session.prompt_stream("Draft")
+        assert len(session.messages) == 1
+
+        deltas: list[str] = []
+        assert await session.prompt_stream("Draft", on_delta=deltas.append) == "JSON fallback"
+        assert deltas == ["JSON fallback"]
+    finally:
+        await session.close()
+
+
+@pytest.mark.asyncio
+async def test_shared_http_client_is_reused_and_not_closed_by_session() -> None:
+    shared = httpx.AsyncClient(transport=httpx.MockTransport(lambda _request: completion("Fast")))
+    try:
+        session = ChatSession(RewriteApiConfig(api_key="test"), "system", http_client=shared)
+        assert await session.prompt("Draft") == "Fast"
+        await session.close()
+        assert not shared.is_closed
+        assert session.messages == []
+    finally:
+        await shared.aclose()

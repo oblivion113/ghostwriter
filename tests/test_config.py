@@ -242,3 +242,60 @@ def test_api_config_round_trip_and_secret_repr() -> None:
     assert config.base_url == "http://localhost:8080/v1"
     assert "test-secret" not in repr(config)
     assert RewriteApiConfig.from_dict(config.to_dict()) == config
+
+
+def test_file_search_scope_and_priority_settings_round_trip(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "fileSearch": {
+                    "searchRoots": ["~/code", "~/notes"],
+                    "priorityDirectories": ["src", "docs"],
+                    "excludePatterns": ["*.pyc", "*.min.js"],
+                    "excludePaths": ["~/Library"],
+                    "respectGitignore": True,
+                    "maxDepth": 6,
+                    "maxIndexedFiles": 5000,
+                    "indexer": "rg",
+                    "systemSearch": False,
+                    "systemSearchRoots": ["~/Documents"],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    config = ConfigStore(path).load()
+    search = config.file_search
+
+    assert search.search_roots == (Path.home() / "code", Path.home() / "notes")
+    assert search.priority_directories == ("src", "docs")
+    assert search.exclude_patterns == ("*.pyc", "*.min.js")
+    assert search.exclude_paths == (Path.home() / "Library",)
+    assert search.respect_gitignore is True
+    assert search.max_depth == 6
+    assert search.max_indexed_files == 5000
+    assert search.indexer == "rg"
+    assert search.system_search is False
+    assert search.system_search_roots == (Path.home() / "Documents",)
+    assert GhostwriterConfig.from_dict(config.to_dict()).file_search == search
+
+
+@pytest.mark.parametrize(
+    "bad_search",
+    [
+        {"indexer": "unknown"},
+        {"maxDepth": 0},
+        {"maxDepth": True},
+        {"maxIndexedFiles": -1},
+        {"systemSearch": "no"},
+        {"respectGitignore": "yes"},
+        {"searchRoots": [""]},
+        {"excludePatterns": ["bad\0glob"]},
+    ],
+)
+def test_file_search_rejects_invalid_scope_options(bad_search: dict) -> None:
+    with pytest.raises((TypeError, ValueError)):
+        GhostwriterConfig.from_dict({"version": 1, "fileSearch": bad_search})

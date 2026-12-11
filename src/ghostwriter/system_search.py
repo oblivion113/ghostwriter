@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Sequence
+from pathlib import Path
 
 
 def search_system_file_index(
@@ -14,11 +15,23 @@ def search_system_file_index(
     *,
     limit: int,
     timeout: float,
+    roots: Sequence[Path] = (),
     cancelled: Callable[[], bool] | None = None,
 ) -> list[str]:
     """Query the platform file index and return bounded, NUL-safe paths."""
     if sys.platform == "darwin" and (mdfind := shutil.which("mdfind")) is not None:
-        command = [mdfind, "-0", "-onlyin", "/", "-name", query]
+        command = [mdfind, "-0"]
+        scoped_roots = [
+            str(root.expanduser().resolve())
+            for root in roots
+            if root.expanduser().exists()
+        ]
+        if scoped_roots:
+            for root in scoped_roots:
+                command.extend(("-onlyin", root))
+        else:
+            command.extend(("-onlyin", str(Path.home())))
+        command.extend(("-name", query))
     elif os.name != "nt" and (locate := shutil.which("locate")) is not None:
         command = [locate, "-0", "-i", "--", query]
     else:

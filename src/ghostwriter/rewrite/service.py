@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from ghostwriter.config import (
     DEFAULT_REWRITE_PROMPT,
@@ -12,6 +14,9 @@ from ghostwriter.model import Draft
 
 from .api import ChatSession, RewriteClient
 from .placeholders import AttachmentProtector, PlaceholderIntegrityError
+
+if TYPE_CHECKING:
+    import httpx
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,11 +45,21 @@ class RewriteSession:
         options: RewriteOptions,
         *,
         client: RewriteClient | None = None,
+        http_client: httpx.AsyncClient | None = None,
     ) -> None:
         options.validate()
         self.options = options
         self.protector = AttachmentProtector(draft.text, draft.attachments)
-        self.client = client or ChatSession(options.api, options.system_prompt)
+        if client is not None:
+            self.client = client
+        elif http_client is not None:
+            self.client = ChatSession(
+                options.api,
+                options.system_prompt,
+                http_client=http_client,
+            )
+        else:
+            self.client = ChatSession(options.api, options.system_prompt)
 
     def _initial_prompt(self, text: str) -> str:
         options = self.options
@@ -91,15 +106,32 @@ CURRENT CANDIDATE START
 {protected_text}
 CURRENT CANDIDATE END"""
 
-    async def _restore_with_repair(self, result: str) -> str:
+    async def _send_prompt(
+        self,
+        prompt_text: str,
+        *,
+        on_delta: Callable[[str], None] | None = None,
+    ) -> str:
+        stream_fn = getattr(self.client, "prompt_stream", None)
+        if on_delta is not None and callable(stream_fn):
+            return await stream_fn(prompt_text, on_delta=on_delta)
+        return await self.client.prompt(prompt_text)
+
+    async def _restore_with_repair(
+        self,
+        result: str,
+        *,
+        on_delta: Callable[[str], None] | None = None,
+    ) -> str:
         try:
             return self.protector.restore(result)
         except PlaceholderIntegrityError as first_error:
-            repair = await self.client.prompt(
+            repair = await self._send_prompt(
                 "Your previous answer corrupted one or more immutable attachment placeholders. "
                 "Reissue the complete transformed draft, using the original source and previous answer "
                 "in this conversation. Every __GW_*_ATTACHMENT_####__ token from the original source "
-                "must appear byte-for-byte exactly once. Return only the corrected draft."
+                "must appear byte-for-byte exactly once. Return only the corrected draft.",
+                on_delta=on_delta,
             )
             try:
                 return self.protector.restore(repair)
@@ -108,16 +140,30 @@ CURRENT CANDIDATE END"""
                     f"Attachment integrity failed after one automatic repair: {second_error}"
                 ) from first_error
 
-    async def transform(self, text: str) -> str:
-        result = await self.client.prompt(self._initial_prompt(text))
-        return await self._restore_with_repair(result)
+    async def transform(
+        self,
+        text: str,
+        *,
+        on_delta: Callable[[str], None] | None = None,
+    ) -> str:
+        result = await self._send_prompt(self._initial_prompt(text), on_delta=on_delta)
+        return await self._restore_with_repair(result, on_delta=on_delta)
 
-    async def revise(self, current_text: str, feedback: str) -> str:
+    async def revise(
+        self,
+        current_text: str,
+        feedback: str,
+        *,
+        on_delta: Callable[[str], None] | None = None,
+    ) -> str:
         if not feedback.strip():
             raise ValueError("Revision feedback cannot be empty")
         protected = self.protector.protect(current_text)
-        result = await self.client.prompt(self._revision_prompt(protected, feedback))
-        return await self._restore_with_repair(result)
+        result = await self._send_prompt(
+            self._revision_prompt(protected, feedback),
+            on_delta=on_delta,
+        )
+        return await self._restore_with_repair(result, on_delta=on_delta)
 
     async def close(self) -> None:
         await self.client.close()

@@ -44,3 +44,17 @@ def test_protect_rejects_locally_deleted_attachment_marker() -> None:
 
     with pytest.raises(PlaceholderIntegrityError, match="marker count changed"):
         protector.protect("marker was deleted")
+
+
+def test_prefix_overlapping_and_repeated_attachments_protect_and_restore_cleanly() -> None:
+    folder = Attachment("directory", "/repo/src", id="dir1", editor_path="src/")
+    file_item = Attachment("file", "/repo/src/app.py", id="file1", editor_path="src/app.py")
+    original = "Inspect @src/app.py, then check @src/ and compare with @src/app.py again."
+    protector = AttachmentProtector(original, [folder, file_item], nonce="TESTNONCE")
+
+    protected = protector.protect(original)
+
+    assert "@src/" not in protected
+    assert "@src/app.py" not in protected
+    assert len(protector.bindings) == 3
+    assert protector.restore(protected) == original

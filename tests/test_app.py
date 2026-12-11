@@ -960,3 +960,135 @@ async def test_layout_uses_aspect_ratio_and_splitter_is_draggable(tmp_path: Path
     tall_app.store = DraftStore(tmp_path / "tall-draft.json")
     async with tall_app.run_test(size=(100, 70)):
         assert tall_app.screen.has_class("stacked")
+
+
+@pytest.mark.asyncio
+async def test_same_file_can_be_referenced_multiple_times_replaced_and_removed(
+    tmp_path: Path,
+) -> None:
+    first = tmp_path / "first.py"
+    second = tmp_path / "second.py"
+    first.write_text("first", encoding="utf-8")
+    second.write_text("second", encoding="utf-8")
+    app = GhostwriterApp()
+    app.draft = Draft(text="Check ")
+    app.store = DraftStore(tmp_path / "draft.json")
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        app._project_root = lambda: tmp_path
+        editor = app.query_one("#prompt-editor")
+        editor.cursor_location = (0, len(editor.text))
+        app._add_attachment(first)
+        editor.insert("and compare ")
+        app._add_attachment(first)
+        await pilot.pause()
+
+        assert len(app.draft.attachments) == 1
+        assert editor.text.count("@first.py") == 2
+        assert app._attachment_counts[app.draft.attachments[0].id] == 2
+
+        # Insert a third reference via the Insert button.
+        app.selected_attachment_id = app.draft.attachments[0].id
+        await pilot.click("#insert-attachment")
+        await pilot.pause()
+        assert editor.text.count("@first.py") == 3
+
+        # Replace all occurrences atomically with second.py.
+        app._replace_attachment(app.draft.attachments[0].id, second)
+        await pilot.pause()
+        assert "@first.py" not in editor.text
+        assert editor.text.count("@second.py") == 3
+        assert len(app.draft.attachments) == 1
+
+        # Remove all occurrences in one click.
+        app.selected_attachment_id = app.draft.attachments[0].id
+        await pilot.click("#remove-attachment")
+        await pilot.pause()
+        assert "@second.py" not in editor.text
+        assert "  " not in editor.text
+        assert app.draft.attachments == []
+
+
+@pytest.mark.asyncio
+async def test_copy_button_copies_formatted_prompt_with_resolved_paths(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "notes with spaces.md"
+    source.write_text("notes", encoding="utf-8")
+    copied: list[str] = []
+    monkeypatch.setattr(
+        "ghostwriter.app.copy_to_system_clipboard",
+        lambda text: (copied.append(text), True)[1],
+    )
+    app = GhostwriterApp()
+    app.draft = Draft(text="Line 1\n\nLine 2 ")
+    app.store = DraftStore(tmp_path / "draft.json")
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        app._project_root = lambda: tmp_path
+        editor = app.query_one("#prompt-editor")
+        editor.cursor_location = (2, len("Line 2 "))
+        app._add_attachment(source)
+        await pilot.click("#copy")
+        await pilot.pause()
+
+        assert copied == ['Line 1\n\nLine 2 @"notes with spaces.md"']
+
+
+@pytest.mark.asyncio
+async def test_edit_mode_writes_formatted_file_and_preserves_draft_store(
+    tmp_path: Path,
+) -> None:
+    edit_file = tmp_path / "agy-prompt.txt"
+    edit_file.write_text("Initial buffer ", encoding="utf-8")
+    attached = tmp_path / "spec.md"
+    attached.write_text("spec", encoding="utf-8")
+    draft_store = DraftStore(tmp_path / "draft.json")
+    draft_store.save(Draft(text="Persistent draft"))
+
+    app = GhostwriterApp(edit_path=edit_file)
+    app.store = draft_store
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        app._project_root = lambda: tmp_path
+        editor = app.query_one("#prompt-editor")
+        assert editor.text == "Initial buffer "
+        assert app.query_one("#inject").label.plain == "Return"
+        editor.cursor_location = (0, len(editor.text))
+        app._add_attachment(attached)
+        await pilot.click("#inject")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+    assert edit_file.read_text(encoding="utf-8") == "Initial buffer @spec.md"
+    assert draft_store.load().text == "Persistent draft"
+
+
+@pytest.mark.asyncio
+async def test_system_search_can_be_disabled_in_config(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr("ghostwriter.app.SYSTEM_COMPLETION_DEBOUNCE", 0.01)
+    monkeypatch.setattr(
+        "ghostwriter.app.find_system_file_completions",
+        lambda _root, query, **_kwargs: calls.append(query) or [],
+    )
+    config_store = ConfigStore(tmp_path / "config.json")
+    config = GhostwriterConfig.from_dict({"version": 1, "fileSearch": {"systemSearch": False}})
+    config_store.save(config)
+    app = GhostwriterApp(config_store=config_store)
+    app.draft = Draft(text="")
+    app.store = DraftStore(tmp_path / "draft.json")
+
+    async with app.run_test(size=(120, 40)):
+        app._project_root = lambda: tmp_path
+        editor = app.query_one("#prompt-editor")
+        editor.load_text("@longquery")
+        editor.cursor_location = (0, len(editor.text))
+        app._update_file_completions()
+        await asyncio.sleep(0.05)
+
+        assert calls == []

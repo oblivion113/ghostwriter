@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from rich.style import Style
 from rich.text import Text
@@ -33,8 +34,8 @@ from textual.widgets import (
 from textual.widgets.option_list import Option
 from textual.widgets.text_area import TextAreaTheme
 from textual.worker import get_current_worker
-from textual_image.widget import Image
 
+from .clipboard import copy_to_system_clipboard
 from .completions import (
     SLASH_COMPLETIONS,
     CompletionContext,
@@ -56,7 +57,7 @@ from .config import (
 )
 from .files import (
     FileCompletion,
-    build_file_index,
+    FileSearchIndex,
     can_search_system_files,
     choose_native_paths,
     existing_paths,
@@ -67,8 +68,11 @@ from .files import (
 )
 from .model import (
     Attachment,
+    Draft,
+    count_attachment_references,
     format_attachment_editor_path,
     refresh_attachment_editor_paths,
+    serialize_draft,
 )
 from .pi import PiBridgeClient
 from .prompt_screens import PromptTemplateScreen
@@ -83,6 +87,7 @@ from .rewrite import (
     RewriteApiError,
     RewriteOptions,
     RewriteSession,
+    create_shared_http_client,
 )
 from .rewrite.screens import RewriteConfigScreen, RewriteReviewScreen
 from .rewrite.settings import ApiSettingsScreen
@@ -90,13 +95,41 @@ from .storage import DraftStore, clear_legacy_image_cache
 from .targets import Skill, Target, TargetProvider
 from .wrapping import NaturalWrappedDocument
 
+if TYPE_CHECKING:
+    import httpx
+
 SKILL_TOKEN_PATTERN = re.compile(r"(?<!\S)/skill:[a-z0-9-]+(?=$|\s)")
 MAX_SYSTEM_COMPLETION_CACHE = 128
 SYSTEM_COMPLETION_DEBOUNCE = 0.12
 SYSTEM_COMPLETION_WORKER_GROUP = "system-file-completion"
+FILE_INDEX_WORKER_GROUP = "file-index-build"
 MIN_EDITOR_PANE_WIDTH = 56
 MIN_SIDE_PANE_WIDTH = 30
 WIDTH_HANDLE_SIZE = 1
+
+
+def _remove_token_occurrences(text: str, token: str) -> str:
+    """Remove every occurrence of an inline token while preserving line breaks."""
+    if not token or token not in text:
+        return text
+    lines: list[str] = []
+    for line in text.splitlines(keepends=True):
+        ending = ""
+        body = line
+        if body.endswith("\r\n"):
+            ending = "\r\n"
+            body = body[:-2]
+        elif body.endswith(("\n", "\r")):
+            ending = body[-1]
+            body = body[:-1]
+        if token in body:
+            updated = body.replace(token, "")
+            # Collapse double horizontal spaces introduced where an inline token was deleted.
+            updated = re.sub(r"(?<=\S) {2,}", " ", updated)
+            updated = re.sub(r"^ (?=\S)", "", updated) if body.startswith(token) else updated
+            body = updated
+        lines.append(body + ending)
+    return "".join(lines)
 
 
 class DragHandle(Static):
@@ -160,6 +193,10 @@ class PromptTextArea(TextArea):
         )
         self.register_theme(theme)
         self.theme = theme.name
+        self._style_cache_theme: str | None = None
+        self._attachment_style: Style | None = None
+        self._skill_style: Style | None = None
+        self._template_style: Style | None = None
 
     def _set_document(self, text: str, language: str | None) -> None:
         super()._set_document(text, language)
@@ -170,26 +207,38 @@ class PromptTextArea(TextArea):
         self.navigator = DocumentNavigator(self.wrapped_document)
         self._rewrap_and_refresh_virtual_size()
 
+    def _token_styles(self, app: GhostwriterApp) -> tuple[Style, Style, Style]:
+        if self._style_cache_theme != app.theme or self._attachment_style is None:
+            self._attachment_style = self.get_component_rich_style("prompt-attachment")
+            self._skill_style = self.get_component_rich_style("prompt-skill")
+            self._template_style = self.get_component_rich_style("prompt-template")
+            self._style_cache_theme = app.theme
+        return self._attachment_style, self._skill_style, self._template_style  # type: ignore[return-value]
+
     def get_line(self, line_index: int) -> Text:
         line = super().get_line(line_index)
+        plain = line.plain
+        if "@" not in plain and "/" not in plain:
+            return line
         app = self.app
         if not isinstance(app, GhostwriterApp):
             return line
-        attachment_style = self.get_component_rich_style("prompt-attachment")
-        for attachment in app.draft.attachments:
-            token = attachment.editor_token
-            start = 0
-            while (index := line.plain.find(token, start)) >= 0:
-                line.stylize(attachment_style, index, index + len(token))
-                start = index + len(token)
+        attachment_style, skill_style, template_style = self._token_styles(app)
+        if "@" in plain and app.draft.attachments:
+            for attachment in app.draft.attachments:
+                token = attachment.editor_token
+                start = 0
+                while (index := plain.find(token, start)) >= 0:
+                    line.stylize(attachment_style, index, index + len(token))
+                    start = index + len(token)
 
-        skill_style = self.get_component_rich_style("prompt-skill")
-        for match in SKILL_TOKEN_PATTERN.finditer(line.plain):
-            line.stylize(skill_style, match.start(), match.end())
-
-        template_style = self.get_component_rich_style("prompt-template")
-        for match in PROMPT_REFERENCE_PATTERN.finditer(line.plain):
-            line.stylize(template_style, match.start(), match.end())
+        if "/" in plain:
+            if "/skill:" in plain:
+                for match in SKILL_TOKEN_PATTERN.finditer(plain):
+                    line.stylize(skill_style, match.start(), match.end())
+            if "/prompt:" in plain:
+                for match in PROMPT_REFERENCE_PATTERN.finditer(plain):
+                    line.stylize(template_style, match.start(), match.end())
         return line
 
     def _on_paste(self, event: events.Paste) -> None:
@@ -225,13 +274,15 @@ class GhostwriterApp(App[None]):
     COMFORTABLE_THEMES = frozenset(UI_THEMES)
 
     BINDINGS: ClassVar[list[Binding]] = [
-        Binding("ctrl+enter", "inject", "Inject into target", priority=True),
+        Binding("ctrl+enter", "inject", "Inject / Return", priority=True),
+        Binding("f5", "copy_prompt", "Copy prompt"),
         Binding("ctrl+o", "choose_file", "Attach files"),
-        Binding("ctrl+r", "refresh_targets", "Refresh targets and files"),
+        Binding("ctrl+r", "refresh_targets", "Refresh"),
         Binding("ctrl+s", "save", "Save draft"),
         Binding("f2", "configure_api", "API settings"),
-        Binding("f3", "expand_prompts", "Expand Prompt references"),
+        Binding("f3", "expand_prompts", "Expand prompts"),
         Binding("f4", "rewrite", "Translate / tidy"),
+        Binding("f8", "quick_rewrite", "Quick rewrite"),
         Binding("ctrl+q", "quit", "Quit"),
     ]
 
@@ -239,15 +290,17 @@ class GhostwriterApp(App[None]):
         self,
         initial_paths: list[Path] | None = None,
         *,
+        edit_path: Path | None = None,
         config_store: ConfigStore | None = None,
         target_providers: Sequence[TargetProvider] | None = None,
     ) -> None:
         super().__init__()
         for theme_name in set(self.available_themes) - self.COMFORTABLE_THEMES:
             self.unregister_theme(theme_name)
+        self.edit_path = edit_path.expanduser() if edit_path is not None else None
         self.store = DraftStore()
         self.config_store = config_store or ConfigStore()
-        self.draft = self.store.load()
+        self.draft = self._load_initial_draft()
         self.config = self.config_store.load()
         self.theme = self.config.ui.theme
         self.target_providers = (
@@ -258,6 +311,8 @@ class GhostwriterApp(App[None]):
         self.selected_attachment_id: str | None = None
         self.initial_paths = initial_paths or []
         self._prompt_editor: TextArea | None = None
+        self._image_preview: Any | None = None
+        self._shared_http_client: httpx.AsyncClient | None = None
         rewrite_config = self.config.rewrite
         self.rewrite_defaults = RewriteOptions(
             target_language=rewrite_config.default_target_language,
@@ -273,12 +328,24 @@ class GhostwriterApp(App[None]):
         self._completion_kind: CompletionKind | None = None
         self._file_index_root: Path | None = None
         self._file_index: list[str] = []
+        self._file_search_index: FileSearchIndex | None = None
+        self._file_index_building_root: Path | None = None
         self._system_completion_cache: dict[tuple[Path, str], list[FileCompletion]] = {}
         self._system_completion_timer: Timer | None = None
+        self._attachment_counts: dict[str, int] = {}
         self._stacked = False
         self._horizontal_split = 0.74
         self._vertical_split = 0.52
         self._prompt_split = 0.8
+
+    def _load_initial_draft(self) -> Draft:
+        if self.edit_path is None:
+            return self.store.load()
+        try:
+            content = self.edit_path.read_text(encoding="utf-8")
+        except OSError:
+            content = ""
+        return Draft(text=content)
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
         if action == "inject":
@@ -317,6 +384,12 @@ class GhostwriterApp(App[None]):
         )
 
     def compose(self) -> ComposeResult:
+        primary_label = "Return" if self.edit_path is not None else "Inject"
+        primary_tooltip = (
+            "Write formatted prompt back to the edited file and exit (Ctrl+Enter)"
+            if self.edit_path is not None
+            else "Replace the target's unsent input (Ctrl+Enter)"
+        )
         with Horizontal(id="top-bar"):
             yield Button(
                 "Settings",
@@ -325,7 +398,10 @@ class GhostwriterApp(App[None]):
                 flat=True,
             )
             yield Button(
-                "API", id="api-settings", compact=True, flat=True,
+                "API",
+                id="api-settings",
+                compact=True,
+                flat=True,
                 tooltip="Configure rewrite API key, URL, and model (F2)",
             )
         with Horizontal(id="workspace"):
@@ -359,12 +435,20 @@ class GhostwriterApp(App[None]):
                         tooltip="Browse Prompt templates; press F3 to expand references",
                     )
                     yield Button(
-                        "Inject",
+                        primary_label,
                         id="inject",
                         classes="tool-button primary-action",
                         compact=True,
                         flat=True,
-                        tooltip="Replace the target's unsent input (Ctrl+Enter)",
+                        tooltip=primary_tooltip,
+                    )
+                    yield Button(
+                        "Copy",
+                        id="copy",
+                        classes="tool-button",
+                        compact=True,
+                        flat=True,
+                        tooltip="Copy formatted prompt with @paths to clipboard (F5)",
                     )
                     yield Button(
                         "Rewrite",
@@ -372,7 +456,7 @@ class GhostwriterApp(App[None]):
                         classes="tool-button",
                         compact=True,
                         flat=True,
-                        tooltip="Translate or tidy (F4)",
+                        tooltip="Translate or tidy (F4 for options, F8 for quick run)",
                     )
                     yield Button(
                         "Save",
@@ -412,14 +496,31 @@ class GhostwriterApp(App[None]):
                     )
                 yield Label("ATTACHMENTS", classes="section-title")
                 yield DataTable(id="attachments", cursor_type="row")
-                yield Button(
-                    "Remove",
-                    id="remove-attachment",
-                    classes="tool-button",
-                    compact=True,
-                    flat=True,
-                    tooltip="Remove selected attachment",
-                )
+                with Horizontal(id="attachment-actions"):
+                    yield Button(
+                        "Insert",
+                        id="insert-attachment",
+                        classes="tool-button",
+                        compact=True,
+                        flat=True,
+                        tooltip="Insert another reference to the selected attachment at cursor",
+                    )
+                    yield Button(
+                        "Replace",
+                        id="replace-attachment",
+                        classes="tool-button",
+                        compact=True,
+                        flat=True,
+                        tooltip="Replace every reference to the selected attachment with another file",
+                    )
+                    yield Button(
+                        "Remove",
+                        id="remove-attachment",
+                        classes="tool-button",
+                        compact=True,
+                        flat=True,
+                        tooltip="Remove selected attachment and all of its references",
+                    )
                 yield Label("PREVIEW", classes="section-title")
                 yield Static("", id="preview-path", markup=False)
                 yield Static("Select an attachment", id="preview-message", markup=False)
@@ -430,7 +531,6 @@ class GhostwriterApp(App[None]):
                     soft_wrap=False,
                     show_line_numbers=False,
                 )
-                yield Image(None, id="image-preview")
         yield Static("Ready", id="status")
         yield Footer()
 
@@ -447,8 +547,8 @@ class GhostwriterApp(App[None]):
         self._prompt_editor = self.query_one("#prompt-editor", TextArea)
         table = self.query_one("#attachments", DataTable)
         table.add_column("Attachment")
+        table.add_column("Refs")
         self.query_one("#prompt-completions", OptionList).display = False
-        self.query_one("#image-preview", Image).display = False
         self.query_one("#text-preview", TextArea).display = False
         self.query_one("#preview-path", Static).display = False
         self.call_after_refresh(self._apply_split)
@@ -458,7 +558,7 @@ class GhostwriterApp(App[None]):
                 severity="warning",
             )
         if self._reconcile_attachments(self.draft.text):
-            self.store.save(self.draft)
+            self._persist_draft()
         else:
             self._refresh_attachment_table()
         self.action_refresh_targets()
@@ -473,7 +573,15 @@ class GhostwriterApp(App[None]):
 
     async def on_unmount(self) -> None:
         self._capture_text()
-        self.store.save(self.draft)
+        if self.edit_path is None:
+            self.store.save(self.draft)
+        if self._shared_http_client is not None:
+            await self._shared_http_client.aclose()
+            self._shared_http_client = None
+
+    def _persist_draft(self) -> None:
+        if self.edit_path is None:
+            self.store.save(self.draft)
 
     async def _clear_legacy_image_cache(self) -> None:
         await asyncio.to_thread(clear_legacy_image_cache)
@@ -546,8 +654,7 @@ class GhostwriterApp(App[None]):
             prompt=rewrite.prompt,
         )
         if config.file_search != previous_file_search:
-            self._file_index_root = None
-            self._system_completion_cache.clear()
+            self._invalidate_file_index()
         self.prompt_templates = load_prompt_templates(
             config.prompt_templates.directory
         )
@@ -574,16 +681,37 @@ class GhostwriterApp(App[None]):
     def _set_status(self, message: str) -> None:
         self.query_one("#status", Static).update(message)
 
+    def _write_edit_file(self, serialized: str) -> None:
+        assert self.edit_path is not None
+        self.edit_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.edit_path.with_name(f".{self.edit_path.name}.ghostwriter-tmp")
+        temporary.write_text(serialized, encoding="utf-8")
+        temporary.replace(self.edit_path)
+
     def _save(self) -> None:
         self._capture_text()
+        if self.edit_path is not None:
+            try:
+                serialized = self._serialize_current_draft()
+                self._write_edit_file(serialized)
+            except (OSError, ValueError) as error:
+                self.notify(str(error), severity="error")
+                return
+            self._set_status(f"Saved {self.edit_path.name}")
+            return
         self.store.save(self.draft)
         self._set_status("Draft saved")
 
-    def _refresh_attachment_table(self) -> None:
+    def _refresh_attachment_table(self, text: str | None = None) -> None:
         table = self.query_one("#attachments", DataTable)
+        if text is None:
+            text = self._prompt_editor.text if self._prompt_editor is not None else self.draft.text
+        counts = count_attachment_references(text, self.draft.attachments)
+        self._attachment_counts = counts
         table.clear()
         for attachment in self.draft.attachments:
-            table.add_row(attachment.display_path, key=attachment.id)
+            count = counts.get(attachment.id, 0)
+            table.add_row(attachment.display_path, f"×{count}", key=attachment.id)
 
     def _refresh_attachment_markers(self) -> None:
         editor = self._prompt_editor
@@ -598,14 +726,31 @@ class GhostwriterApp(App[None]):
         if changed:
             editor.load_text(text)
             self.draft.text = text
-            self.store.save(self.draft)
+            self._refresh_attachment_table(text)
+            self._persist_draft()
+
+    def _insert_token_at_cursor(self, token: str) -> None:
+        editor = self.query_one("#prompt-editor", TextArea)
+        row, column = editor.cursor_location
+        line = editor.document.get_line(row)
+        prefix = "" if column == 0 or line[column - 1].isspace() else " "
+        suffix = "" if column < len(line) and line[column].isspace() else " "
+        editor.insert(f"{prefix}{token}{suffix}")
 
     def _add_attachment(self, path: Path) -> None:
         source = path.expanduser().resolve(strict=True)
         if not source.is_file() and not source.is_dir():
             raise ValueError(f"Not a file or directory: {source}")
-        if any(item.source == source for item in self.draft.attachments):
-            raise ValueError(f"Already attached: {source}")
+
+        existing = next((item for item in self.draft.attachments if item.source == source), None)
+        if existing is not None:
+            self._insert_token_at_cursor(existing.editor_token)
+            self._capture_text()
+            self._refresh_attachment_table(self.draft.text)
+            self._persist_draft()
+            count = self._attachment_counts.get(existing.id, 1)
+            self._set_status(f"Referenced {existing.display_path} (×{count})")
+            return
 
         if source.is_dir():
             kind = "directory"
@@ -625,15 +770,10 @@ class GhostwriterApp(App[None]):
             raise ValueError(f"An attachment named {source.name!r} is already present")
 
         self.draft.attachments.append(attachment)
-        editor = self.query_one("#prompt-editor", TextArea)
-        row, column = editor.cursor_location
-        line = editor.document.get_line(row)
-        prefix = "" if column == 0 or line[column - 1].isspace() else " "
-        suffix = "" if column < len(line) and line[column].isspace() else " "
-        editor.insert(f"{prefix}{attachment.editor_token}{suffix}")
-        self._refresh_attachment_table()
+        self._insert_token_at_cursor(attachment.editor_token)
         self._capture_text()
-        self.store.save(self.draft)
+        self._refresh_attachment_table(self.draft.text)
+        self._persist_draft()
         self._set_status(f"Attached {attachment.display_path}")
 
     def _add_paths(self, paths: list[Path]) -> None:
@@ -661,7 +801,7 @@ class GhostwriterApp(App[None]):
     def _open_file_picker(self) -> None:
         def choose() -> None:
             try:
-                paths = choose_native_paths()
+                paths = choose_native_paths(multiple=True, title="Attach files")
             except OSError as error:
                 self.call_from_thread(self.notify, str(error), severity="error")
                 return
@@ -670,10 +810,174 @@ class GhostwriterApp(App[None]):
 
         self.run_worker(choose, thread=True, exclusive=True, group="file-picker")
 
+    def _open_replace_file_picker(self) -> None:
+        if self.selected_attachment_id is None:
+            self.notify("Select an attachment first", severity="warning")
+            return
+        attachment_id = self.selected_attachment_id
+
+        def choose() -> None:
+            try:
+                paths = choose_native_paths(multiple=False, title="Replace attachment")
+            except OSError as error:
+                self.call_from_thread(self.notify, str(error), severity="error")
+                return
+            if paths:
+                self.call_from_thread(self._apply_replace_attachment, attachment_id, paths[0])
+
+        self.run_worker(choose, thread=True, exclusive=True, group="file-picker")
+
+    def _apply_replace_attachment(self, attachment_id: str, new_path: Path) -> None:
+        try:
+            self._replace_attachment(attachment_id, new_path)
+        except (OSError, ValueError) as error:
+            self.notify(str(error), severity="error")
+
+    def _replace_attachment(self, attachment_id: str, new_path: Path) -> None:
+        """Atomically replace all occurrences of one attachment across the entire prompt."""
+        old = next((item for item in self.draft.attachments if item.id == attachment_id), None)
+        if old is None:
+            raise ValueError("Selected attachment no longer exists")
+        source = new_path.expanduser().resolve(strict=True)
+        if not source.is_file() and not source.is_dir():
+            raise ValueError(f"Not a file or directory: {source}")
+        if old.source == source:
+            self._set_status("Attachment unchanged")
+            return
+
+        editor = self.query_one("#prompt-editor", TextArea)
+        old_token = old.editor_token
+        existing = next(
+            (item for item in self.draft.attachments if item.id != attachment_id and item.source == source),
+            None,
+        )
+        if existing is not None:
+            new_token = existing.editor_token
+            self.draft.attachments = [
+                item for item in self.draft.attachments if item.id != attachment_id
+            ]
+            target_attachment = existing
+        else:
+            kind = "directory" if source.is_dir() else ("image" if looks_like_image(source) else "file")
+            new_editor_path = format_attachment_editor_path(
+                source,
+                self._project_root(),
+                is_directory=kind == "directory",
+                path_display=self.config.file_search.path_display,
+            )
+            if any(
+                item.id != attachment_id and item.editor_token == f"@{new_editor_path}"
+                for item in self.draft.attachments
+            ):
+                raise ValueError(f"An attachment named {source.name!r} is already present")
+            old.kind = kind
+            old.source_path = str(source)
+            old.editor_path = new_editor_path
+            new_token = old.editor_token
+            target_attachment = old
+
+        updated_text = editor.text.replace(old_token, new_token)
+        self.draft.text = updated_text
+        editor.load_text(updated_text)
+        self.selected_attachment_id = target_attachment.id
+        self._refresh_attachment_table(updated_text)
+        self._show_attachment_preview(target_attachment)
+        self._persist_draft()
+        editor.focus()
+        self._set_status(f"Replaced all references with {target_attachment.display_path}")
+
+    def _insert_selected_attachment(self) -> None:
+        if self.selected_attachment_id is None:
+            self.notify("Select an attachment first", severity="warning")
+            return
+        attachment = next(
+            (item for item in self.draft.attachments if item.id == self.selected_attachment_id),
+            None,
+        )
+        if attachment is None:
+            return
+        self._insert_token_at_cursor(attachment.editor_token)
+        self._capture_text()
+        self._refresh_attachment_table(self.draft.text)
+        self._persist_draft()
+        count = self._attachment_counts.get(attachment.id, 1)
+        self.query_one("#prompt-editor", TextArea).focus()
+        self._set_status(f"Referenced {attachment.display_path} (×{count})")
+
     def _project_root(self) -> Path:
         target = self._selected_target()
         root = target.cwd if target is not None else Path.cwd()
         return root.expanduser().resolve()
+
+    def _invalidate_file_index(self) -> None:
+        self.workers.cancel_group(self, FILE_INDEX_WORKER_GROUP)
+        self._file_index_root = None
+        self._file_index = []
+        self._file_search_index = None
+        self._file_index_building_root = None
+        self._system_completion_cache.clear()
+
+    @staticmethod
+    def _build_scoped_index(root: Path, search: FileSearchConfig) -> FileSearchIndex:
+        return FileSearchIndex.build(
+            root,
+            search_roots=search.search_roots,
+            priority_directories=search.priority_directories,
+            include_hidden=search.include_hidden,
+            skipped_directories=search.skipped_directories,
+            ignore_files=search.ignore_files,
+            exclude_patterns=search.exclude_patterns,
+            exclude_paths=search.exclude_paths,
+            respect_gitignore=search.respect_gitignore,
+            max_depth=search.max_depth,
+            max_results=search.max_indexed_files,
+            indexer=search.indexer,
+        )
+
+    def _start_file_index_build(self, root: Path, *, refresh_completions: bool = False) -> None:
+        if self._file_index_building_root == root:
+            return
+        self._file_index_building_root = root
+        search = self.config.file_search
+
+        def build() -> None:
+            worker = get_current_worker()
+            index = self._build_scoped_index(root, search)
+            if worker.is_cancelled:
+                return
+            try:
+                self.call_from_thread(
+                    self._finish_file_index_build,
+                    root,
+                    index,
+                    refresh_completions,
+                )
+            except RuntimeError:
+                pass
+
+        self.run_worker(
+            build,
+            thread=True,
+            exclusive=True,
+            group=FILE_INDEX_WORKER_GROUP,
+            exit_on_error=False,
+        )
+
+    def _finish_file_index_build(
+        self,
+        root: Path,
+        index: FileSearchIndex,
+        refresh_completions: bool,
+    ) -> None:
+        if self._file_index_building_root == root:
+            self._file_index_building_root = None
+        if self._project_root() != root:
+            return
+        self._file_index_root = root
+        self._file_search_index = index
+        self._file_index = index.labels
+        if refresh_completions and self._completion_context("file") is not None:
+            self._update_file_completions()
 
     def _completion_context(self, kind: CompletionKind) -> CompletionContext | None:
         editor = self.query_one("#prompt-editor", TextArea)
@@ -719,25 +1023,53 @@ class GhostwriterApp(App[None]):
 
         root = self._project_root()
         search = self.config.file_search
-        if self._file_index_root != root:
-            self._file_index_root = root
-            self._file_index = build_file_index(
-                root,
-                include_hidden=search.include_hidden,
-                skipped_directories=search.skipped_directories,
-                ignore_files=search.ignore_files,
-            )
-        search_system = can_search_system_files(query)
+        search_system = search.system_search and can_search_system_files(query)
         project_limit = 8 if search_system else 12
-        project_candidates = find_file_completions(
-            root,
-            query,
-            self._file_index,
-            limit=project_limit,
-            include_hidden=search.include_hidden,
-            fzf_options=search.fzf_options,
-            use_global_fzf_options=search.use_global_fzf_options,
-        )
+
+        if self._file_index_root != root:
+            if self.is_headless:
+                index = self._build_scoped_index(root, search)
+                self._file_index_root = root
+                self._file_search_index = index
+                self._file_index = index.labels
+            else:
+                self._start_file_index_build(root, refresh_completions=True)
+                project_candidates = find_file_completions(
+                    root,
+                    query,
+                    (),
+                    limit=project_limit,
+                    include_hidden=search.include_hidden,
+                    fzf_options=search.fzf_options,
+                    use_global_fzf_options=search.use_global_fzf_options,
+                    priority_directories=search.priority_directories,
+                )
+                if project_candidates:
+                    self._show_file_completions(project_candidates)
+                else:
+                    self._hide_completions()
+                return
+
+        if self._file_search_index is not None and self._file_search_index.root == root:
+            project_candidates = self._file_search_index.search(
+                query,
+                limit=project_limit,
+                include_hidden=search.include_hidden,
+                fzf_options=search.fzf_options,
+                use_global_fzf_options=search.use_global_fzf_options,
+            )
+        else:
+            project_candidates = find_file_completions(
+                root,
+                query,
+                self._file_index,
+                limit=project_limit,
+                include_hidden=search.include_hidden,
+                fzf_options=search.fzf_options,
+                use_global_fzf_options=search.use_global_fzf_options,
+                priority_directories=search.priority_directories,
+            )
+
         if project_candidates:
             self._show_file_completions(project_candidates)
         else:
@@ -781,6 +1113,9 @@ class GhostwriterApp(App[None]):
                 query,
                 include_hidden=search.include_hidden,
                 skipped_directories=search.skipped_directories,
+                exclude_patterns=search.exclude_patterns,
+                exclude_paths=search.exclude_paths,
+                system_search_roots=search.system_search_roots,
                 fzf_options=search.fzf_options,
                 use_global_fzf_options=search.use_global_fzf_options,
                 cancelled=lambda: worker.is_cancelled,
@@ -1084,7 +1419,7 @@ class GhostwriterApp(App[None]):
         editor.load_text(expanded)
         editor.focus()
         self._capture_text()
-        self.store.save(self.draft)
+        self._persist_draft()
         self._set_status("Prompt references expanded")
 
     def _apply_split(self) -> None:
@@ -1120,11 +1455,43 @@ class GhostwriterApp(App[None]):
             return None
         return self.targets.get(self.selected_target_id)
 
+    def _serialize_current_draft(self) -> str:
+        self._capture_text()
+        target = self._selected_target()
+        if target is not None:
+            return target.serialize(self.draft)
+        return serialize_draft(self.draft, self._project_root())
+
+    def action_copy_prompt(self) -> None:
+        try:
+            serialized = self._serialize_current_draft()
+        except (OSError, ValueError) as error:
+            self.notify(str(error), severity="error")
+            return
+        if not serialized.strip():
+            self.notify("The draft is empty", severity="warning")
+            return
+        copied = copy_to_system_clipboard(serialized)
+        if not copied:
+            self.copy_to_clipboard(serialized)
+        self._set_status(f"Copied formatted prompt ({len(serialized)} chars)")
+        self.notify("Copied formatted prompt to clipboard. Paste it into Antigravity or any CLI.")
+
     async def _inject(self) -> None:
+        if self.edit_path is not None:
+            try:
+                serialized = self._serialize_current_draft()
+                self._write_edit_file(serialized)
+            except (OSError, ValueError) as error:
+                self.notify(str(error), severity="error")
+                return
+            self.exit()
+            return
+
         target = self._selected_target()
         if target is None:
             self.notify(
-                "No active target is available. Start a supported tool with its Ghostwriter integration.",
+                "No active target is available. Use Copy (F5) or start a supported tool.",
                 severity="warning",
             )
             return
@@ -1140,7 +1507,7 @@ class GhostwriterApp(App[None]):
             return
 
         self.draft.revision += 1
-        self.store.save(self.draft)
+        self._persist_draft()
         self._set_status(f"Injecting revision {self.draft.revision}…")
         try:
             response = await target.inject(
@@ -1175,9 +1542,21 @@ class GhostwriterApp(App[None]):
     def action_rewrite(self) -> None:
         if any(worker.group == "rewrite" for worker in self.workers):
             return
-        self.run_worker(self._rewrite(), exclusive=True, group="rewrite")
+        self.run_worker(self._rewrite(skip_config=False), exclusive=True, group="rewrite")
 
-    async def _rewrite(self) -> None:
+    def action_quick_rewrite(self) -> None:
+        if any(worker.group == "rewrite" for worker in self.workers):
+            return
+        self.run_worker(self._rewrite(skip_config=True), exclusive=True, group="rewrite")
+
+    def _get_shared_http_client(self, timeout_seconds: float) -> httpx.AsyncClient | None:
+        if self.is_headless:
+            return None
+        if self._shared_http_client is None or self._shared_http_client.is_closed:
+            self._shared_http_client = create_shared_http_client(timeout_seconds)
+        return self._shared_http_client
+
+    async def _rewrite(self, *, skip_config: bool = False) -> None:
         self._capture_text()
         if not self.draft.text.strip():
             self.notify("The draft is empty", severity="warning")
@@ -1187,20 +1566,46 @@ class GhostwriterApp(App[None]):
             self._reload_config()
         except (OSError, TypeError, ValueError) as error:
             self.notify(f"Could not reload config: {error}", severity="warning")
-        options = await self.push_screen_wait(
-            RewriteConfigScreen(self.rewrite_defaults, self.config.rewrite)
-        )
-        if options is None:
-            return
-        self.rewrite_defaults = options
+        if skip_config:
+            options = self.rewrite_defaults
+        else:
+            options = await self.push_screen_wait(
+                RewriteConfigScreen(self.rewrite_defaults, self.config.rewrite)
+            )
+            if options is None:
+                return
+            self.rewrite_defaults = options
 
         button = self.query_one("#rewrite", Button)
         button.disabled = True
         session: RewriteSession | None = None
         try:
-            session = RewriteSession(self.draft, options)
+            http_client = self._get_shared_http_client(options.api.timeout_seconds)
+            session = RewriteSession(self.draft, options, http_client=http_client)
+
+            def make_stream_status(prefix: str) -> Callable[[str], None] | None:
+                if self.is_headless:
+                    return None
+                started = time.monotonic()
+                total_chars = 0
+                last_update = 0.0
+
+                def on_delta(chunk: str) -> None:
+                    nonlocal total_chars, last_update
+                    total_chars += len(chunk)
+                    now = time.monotonic()
+                    if now - last_update >= 0.08:
+                        last_update = now
+                        elapsed = now - started
+                        self._set_status(f"{prefix} ({elapsed:.1f}s · {total_chars} chars)")
+
+                return on_delta
+
             self._set_status(f"Transforming with {options.api.model}…")
-            candidate = await session.transform(self.draft.text)
+            candidate = await session.transform(
+                self.draft.text,
+                on_delta=make_stream_status(f"Streaming from {options.api.model}"),
+            )
             while True:
                 decision = await self.push_screen_wait(RewriteReviewScreen(candidate))
                 if decision.action == "reject":
@@ -1216,14 +1621,19 @@ class GhostwriterApp(App[None]):
                     editor = self.query_one("#prompt-editor", TextArea)
                     editor.load_text(decision.text)
                     self.draft.text = decision.text
-                    self.store.save(self.draft)
+                    self._refresh_attachment_table(decision.text)
+                    self._persist_draft()
                     self._set_status("Translated / tidied result accepted")
                     self.notify("The transformed draft is back in Ghostwriter. It was not sent to a target.")
                     return
 
                 self._set_status("Applying revision feedback with conversation history…")
                 try:
-                    candidate = await session.revise(decision.text, decision.feedback)
+                    candidate = await session.revise(
+                        decision.text,
+                        decision.feedback,
+                        on_delta=make_stream_status(f"Revising with {options.api.model}"),
+                    )
                 except (RewriteApiError, PlaceholderIntegrityError) as error:
                     self.notify(str(error), severity="error")
                     candidate = decision.text
@@ -1243,8 +1653,7 @@ class GhostwriterApp(App[None]):
         self.prompt_templates = load_prompt_templates(
             self.config.prompt_templates.directory
         )
-        self._file_index_root = None
-        self._system_completion_cache.clear()
+        self._invalidate_file_index()
         target_select = self.query_one("#target", Select)
         previous = self.selected_target_id
         self.targets = {}
@@ -1276,6 +1685,8 @@ class GhostwriterApp(App[None]):
         count = len(self.targets)
         self._set_status(f"Found {count} target session{'s' if count != 1 else ''}")
         self._refresh_attachment_markers()
+        if not self.is_headless:
+            self._start_file_index_build(self._project_root(), refresh_completions=False)
         self._update_completions()
 
     def action_save(self) -> None:
@@ -1288,10 +1699,11 @@ class GhostwriterApp(App[None]):
         editor.clear()
         self.draft.text = ""
         self.draft.attachments.clear()
+        self._attachment_counts.clear()
         self.selected_attachment_id = None
-        self._refresh_attachment_table()
+        self._refresh_attachment_table("")
         self._reset_attachment_preview()
-        self.store.save(self.draft)
+        self._persist_draft()
         editor.focus()
         self._set_status("Input cleared; files on disk are unchanged")
 
@@ -1313,14 +1725,17 @@ class GhostwriterApp(App[None]):
 
     @on(TextArea.Changed, "#prompt-editor")
     def prompt_changed(self, event: TextArea.Changed) -> None:
-        removed = (
-            self._reconcile_attachments(event.text_area.text)
-            if self.draft.attachments
-            else []
-        )
-        if removed:
-            count = len(removed)
-            self._set_status(f"Removed {count} unreferenced attachment{'s' if count != 1 else ''}")
+        if self.draft.attachments:
+            lines = event.text_area.document.lines
+            removed = self._reconcile_attachments_lines(lines)
+            if removed:
+                count = len(removed)
+                self._set_status(
+                    f"Removed {count} unreferenced attachment{'s' if count != 1 else ''}"
+                )
+            else:
+                self._sync_attachment_counts(lines)
+                self._set_status("Draft modified")
         else:
             self._set_status("Draft modified")
         self._update_completions()
@@ -1334,9 +1749,10 @@ class GhostwriterApp(App[None]):
         target_id = None if event.value is Select.NULL else str(event.value)
         self.selected_target_id = target_id if target_id in self.targets else None
         self._cancel_system_completion_search()
-        self._file_index_root = None
-        self._system_completion_cache.clear()
+        self._invalidate_file_index()
         self._refresh_attachment_markers()
+        if not self.is_headless:
+            self._start_file_index_build(self._project_root(), refresh_completions=False)
         self._update_completions()
 
     @on(DataTable.RowHighlighted, "#attachments")
@@ -1348,6 +1764,11 @@ class GhostwriterApp(App[None]):
             None,
         )
         self._show_attachment_preview(attachment)
+
+    @on(DataTable.RowSelected, "#attachments")
+    def attachment_selected(self, event: DataTable.RowSelected) -> None:
+        self.selected_attachment_id = str(event.row_key.value)
+        self._insert_selected_attachment()
 
     @on(Button.Pressed)
     def button_pressed(self, event: Button.Pressed) -> None:
@@ -1362,6 +1783,8 @@ class GhostwriterApp(App[None]):
                 self.action_prompts()
             case "inject":
                 self.action_inject()
+            case "copy":
+                self.action_copy_prompt()
             case "rewrite":
                 self.action_rewrite()
             case "save":
@@ -1370,17 +1793,34 @@ class GhostwriterApp(App[None]):
                 self.action_clear()
             case "refresh-targets":
                 self.action_refresh_targets()
+            case "insert-attachment":
+                self._insert_selected_attachment()
+            case "replace-attachment":
+                self._open_replace_file_picker()
             case "remove-attachment":
                 self._remove_selected_attachment()
 
+    def _get_or_mount_image_preview(self) -> Any:
+        if self._image_preview is None:
+            # Lazily import textual_image so startup avoids Pillow and terminal escape probes.
+            from textual_image.widget import Image
+
+            image = Image(None, id="image-preview")
+            image.display = False
+            self.query_one("#side-pane", VerticalScroll).mount(image)
+            self._image_preview = image
+        return self._image_preview
+
     def _show_attachment_preview(self, attachment: Attachment | None) -> None:
-        image = self.query_one("#image-preview", Image)
         text_preview = self.query_one("#text-preview", TextArea)
         path = self.query_one("#preview-path", Static)
         message = self.query_one("#preview-message", Static)
-        image.image = None
-        image.display = False
-        text_preview.display = False
+        if self._image_preview is not None:
+            self._image_preview.image = None
+            self._image_preview.display = False
+        if text_preview.display:
+            text_preview.clear()
+            text_preview.display = False
 
         if attachment is None:
             path.display = False
@@ -1395,6 +1835,7 @@ class GhostwriterApp(App[None]):
             message.update("Directory preview unavailable")
             return
         if attachment.kind == "image" and attachment.source.exists():
+            image = self._get_or_mount_image_preview()
             image.image = attachment.source
             image.display = True
             message.display = False
@@ -1419,6 +1860,61 @@ class GhostwriterApp(App[None]):
     def _reset_attachment_preview(self) -> None:
         self._show_attachment_preview(None)
 
+    def _sync_attachment_counts(self, lines: Sequence[str]) -> None:
+        """Update table reference counts without joining full text unless a count changed."""
+        ordered = sorted(
+            self.draft.attachments,
+            key=lambda item: len(item.editor_token),
+            reverse=True,
+        )
+        new_counts = {attachment.id: 0 for attachment in ordered}
+        for line in lines:
+            if "@" not in line:
+                continue
+            remaining = line
+            for attachment in ordered:
+                token = attachment.editor_token
+                if token in remaining:
+                    occurrences = remaining.count(token)
+                    new_counts[attachment.id] += occurrences
+                    remaining = remaining.replace(token, f"\0{attachment.id}\0")
+        if new_counts != self._attachment_counts:
+            self._attachment_counts = new_counts
+            table = self.query_one("#attachments", DataTable)
+            table.clear()
+            for attachment in self.draft.attachments:
+                table.add_row(
+                    attachment.display_path,
+                    f"×{new_counts.get(attachment.id, 0)}",
+                    key=attachment.id,
+                )
+
+    def _reconcile_attachments_lines(self, lines: Sequence[str]) -> list[Attachment]:
+        present: set[str] = set()
+        pending = list(self.draft.attachments)
+        for line in lines:
+            if not pending or "@" not in line:
+                continue
+            still_pending: list[Attachment] = []
+            for item in pending:
+                if item.editor_token in line:
+                    present.add(item.id)
+                else:
+                    still_pending.append(item)
+            pending = still_pending
+        if not pending:
+            return []
+        removed = pending
+        removed_ids = {item.id for item in removed}
+        self.draft.attachments = [
+            item for item in self.draft.attachments if item.id not in removed_ids
+        ]
+        if self.selected_attachment_id in removed_ids:
+            self.selected_attachment_id = None
+            self._reset_attachment_preview()
+        self._sync_attachment_counts(lines)
+        return removed
+
     def _reconcile_attachments(self, text: str) -> list[Attachment]:
         removed = [item for item in self.draft.attachments if item.editor_token not in text]
         if not removed:
@@ -1430,7 +1926,7 @@ class GhostwriterApp(App[None]):
         if self.selected_attachment_id in removed_ids:
             self.selected_attachment_id = None
             self._reset_attachment_preview()
-        self._refresh_attachment_table()
+        self._refresh_attachment_table(text)
         return removed
 
     def _remove_selected_attachment(self) -> None:
@@ -1448,11 +1944,12 @@ class GhostwriterApp(App[None]):
             item for item in self.draft.attachments if item.id != self.selected_attachment_id
         ]
         editor = self.query_one("#prompt-editor", TextArea)
-        text = editor.text.replace(removed.editor_token, "")
+        text = _remove_token_occurrences(editor.text, removed.editor_token)
         self.draft.text = text
         editor.load_text(text)
         self.selected_attachment_id = None
-        self._refresh_attachment_table()
+        self._refresh_attachment_table(text)
         self._reset_attachment_preview()
-        self.store.save(self.draft)
+        self._persist_draft()
+        editor.focus()
         self._set_status("Attachment and all of its prompt markers removed")

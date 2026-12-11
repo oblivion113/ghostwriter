@@ -43,7 +43,7 @@ Preserve every `__GW_*_ATTACHMENT_####__` token exactly once in custom prompts. 
 | --- | --- |
 | `ui` | `theme`: textual-dark, nord, gruvbox, catppuccin-mocha, tokyo-night, or rose-pine-moon |
 | `promptTemplates` | `directory`: folder of Markdown templates; defaults to `prompts` beside the config |
-| `fileSearch` | `includeHidden`, `skipDirectories`, `ignoreFiles`, `fzfOptions`, `useGlobalFzfOptions` |
+| `fileSearch` | `includeHidden`, `skipDirectories`, `ignoreFiles`, `searchRoots`, `priorityDirectories`, `excludePatterns`, `excludePaths`, `respectGitignore`, `maxDepth`, `maxIndexedFiles`, `indexer`, `systemSearch`, `systemSearchRoots`, `fzfOptions`, `useGlobalFzfOptions` |
 | `fileSearch.pathDisplay` | `auto`: project-relative paths inside the current project, absolute outside; `full`: always absolute |
 
 Templates need a single-line `name` in YAML-style frontmatter. `description` is optional. Bodies are inserted literally; Pi's `$1` and similar argument expressions are not evaluated.
@@ -56,7 +56,14 @@ description: Review the proposed changes
 Review these changes for correctness and missing tests.
 ```
 
-`fd` and `fzf` improve search but are optional. Project search includes Git-ignored files except configured exclusions. After three filename characters, system search also uses Spotlight or `locate` when available.
+### File search scope and ranking
+
+- `indexer`: `"auto"` (tries `fd`, then `rg --files`, then an `os.scandir` Python walk), `"fd"`, `"rg"`, or `"python"`.
+- `searchRoots`: ordered list of extra directories indexed alongside the active project root. Matches in the current project always rank ahead of `searchRoots[0]`, which ranks ahead of `searchRoots[1]`, and so on.
+- `priorityDirectories`: folder names or relative prefixes (such as `"src"` or `"docs"`) boosted to the top within each search root.
+- `skipDirectories`, `excludePatterns`, `excludePaths`, `ignoreFiles`, `respectGitignore`, and `maxDepth`: narrow indexing to avoid virtual environments, build artifacts, and large unrelated trees.
+- `systemSearch` and `systemSearchRoots`: after three filename characters, Ghostwriter can also query macOS Spotlight (`mdfind`) or `locate`. On macOS, `mdfind` defaults to your home directory rather than `/`; pass `systemSearchRoots` to narrow it further, or set `"systemSearch": false` to rely strictly on your indexed roots.
+- Fuzzy matching runs in memory by default for low keystroke latency. When `fzfOptions` is non-empty and `fzf` is installed, Ghostwriter delegates ranking to `fzf` using a cached null-delimited buffer.
 
 ## Recovery
 

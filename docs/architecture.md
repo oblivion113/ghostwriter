@@ -6,23 +6,24 @@ Textual editor → Draft + attachments
   └─ TargetProvider → Target.serialize / Target.inject → unsent target input
 ```
 
-Composition, rewriting, and delivery are separate. Pi is the current delivery implementation; Antigravity is not implemented.
+Composition, rewriting, and delivery are separate. Pi live injection is implemented; clipboard copy (`F5`) and standard `$EDITOR` mode (`--edit`) cover Antigravity and other CLIs without a separate socket protocol.
 
 ## Boundaries
 
 | Module | Responsibility |
 | --- | --- |
-| `app.py` | UI orchestration, workers, responsive layout |
-| `model.py`, `storage.py` | Draft/attachment state and atomic persistence |
+| `app.py` | UI orchestration, background workers, lazy image preview, responsive layout |
+| `model.py`, `storage.py` | Draft/attachment state, `@path` serialization, reference counting, atomic persistence |
+| `clipboard.py` | Native OS clipboard integration (`pbcopy`, `wl-copy`, `xclip`, `xsel`, `clip`) |
 | `config.py` | Validated settings and migrations |
 | `targets.py` | Small `TargetProvider` and `Target` protocols; shared skill metadata |
-| `pi.py` | Pi discovery, attachment serialization, socket delivery |
-| `rewrite/api.py` | `RewriteClient` protocol and async Chat Completions implementation |
-| `rewrite/service.py` | Transformation requirements and attachment protection |
+| `pi.py` | Pi discovery and Unix socket delivery |
+| `rewrite/api.py` | `RewriteClient` protocol, streaming SSE Chat Completions, pooled HTTP client |
+| `rewrite/service.py` | Transformation requirements and longest-first attachment protection |
 | `rewrite/screens.py`, `rewrite/settings.py` | Review and API configuration |
-| `files.py`, `system_search.py` | Local path detection, previews, bounded file search |
+| `files.py`, `system_search.py` | Local path detection, previews, multi-root `fd`/`rg`/Python indexing, in-memory fuzzy ranking |
 | `completions.py`, `prompt_templates.py`, `prompt_screens.py` | Completion grammar and reusable prompts |
-| `wrapping.py` | Incremental CJK-aware soft wrapping |
+| `wrapping.py` | Single-pass CJK-aware soft wrapping |
 | `extensions/ghostwriter.ts` | Pi registry and validated editor replacement |
 
 A delivery provider discovers targets. Each target owns serialization and injection, exposes its working directory and available skills, and uses an integration-prefixed selection ID. The app accepts a sequence of providers and does not inspect their transport details. A second integration implements these protocols; no adapter framework or plugin loader is required.

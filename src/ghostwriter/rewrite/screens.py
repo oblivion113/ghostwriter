@@ -129,7 +129,10 @@ class ReviewDecision:
 
 
 class RewriteReviewScreen(ModalScreen[ReviewDecision]):
-    BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "reject", "Reject")]
+    BINDINGS: ClassVar[list[Binding]] = [
+        Binding("ctrl+enter", "confirm", "Accept or revise", priority=True),
+        Binding("escape", "reject", "Reject"),
+    ]
 
     def __init__(self, text: str) -> None:
         super().__init__()
@@ -139,7 +142,7 @@ class RewriteReviewScreen(ModalScreen[ReviewDecision]):
         with Vertical(id="rewrite-review-dialog"):
             yield Label("REVIEW MODEL RESULT", classes="dialog-title")
             yield Static(
-                "Edit directly, accept it, or request a revision with this conversation's history.",
+                "Edit directly, accept it (Ctrl+Enter), or request a revision with this conversation's history.",
                 classes="dialog-help",
             )
             yield TextArea(self.text, id="rewrite-result", soft_wrap=True)
@@ -172,6 +175,13 @@ class RewriteReviewScreen(ModalScreen[ReviewDecision]):
 
     def _current_text(self) -> str:
         return self.query_one("#rewrite-result", TextArea).text
+
+    def action_confirm(self) -> None:
+        feedback_input = self.query_one("#rewrite-feedback", Input)
+        if self.focused is feedback_input and feedback_input.value.strip():
+            self.revise()
+        else:
+            self.accept()
 
     def action_reject(self) -> None:
         self.dismiss(ReviewDecision("reject", self._current_text()))

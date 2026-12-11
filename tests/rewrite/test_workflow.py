@@ -91,3 +91,40 @@ async def test_missing_key_leaves_original_draft_and_app_alive(
         assert not app.query_one("#rewrite", Button).disabled
         app.action_save()
         assert app.store.load().text == "Original draft"
+
+
+@pytest.mark.asyncio
+async def test_quick_rewrite_runs_directly_without_config_dialog(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GHOSTWRITER_API_KEY", "test-key")
+    pushed_screens: list[type] = []
+
+    def handle(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Quick result"}, "finish_reason": "stop"}]},
+        )
+
+    monkeypatch.setattr(
+        "ghostwriter.rewrite.service.ChatSession",
+        lambda config, system_prompt: ChatSession(
+            config, system_prompt, transport=httpx.MockTransport(handle)
+        ),
+    )
+    app = GhostwriterApp()
+    app.draft = Draft(text="Draft text")
+
+    async def choose(screen):
+        pushed_screens.append(type(screen))
+        assert isinstance(screen, RewriteReviewScreen)
+        return ReviewDecision("accept", screen.text)
+
+    monkeypatch.setattr(app, "push_screen_wait", choose)
+    async with app.run_test() as pilot:
+        app.action_quick_rewrite()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert pushed_screens == [RewriteReviewScreen]
+        assert app.query_one("#prompt-editor", TextArea).text == "Quick result"

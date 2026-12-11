@@ -8,8 +8,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
-from .model import Draft
+from .model import Draft, format_file_reference, serialize_draft
 from .targets import Skill as PiSkill
+
+__all__ = [
+    "DEFAULT_RUNTIME_DIR",
+    "MAX_DRAFT_BYTES",
+    "PiBridgeClient",
+    "PiSkill",
+    "PiTarget",
+    "format_file_reference",
+    "serialize_draft",
+]
 
 DEFAULT_RUNTIME_DIR = Path.home() / ".pi" / "agent" / "run" / "ghostwriter"
 MAX_DRAFT_BYTES = 4 * 1024 * 1024
@@ -105,55 +115,6 @@ class PiTarget:
                 await writer.wait_closed()
 
         return await asyncio.wait_for(exchange(), timeout=3.0)
-
-
-def _display_path(path: Path, cwd: Path) -> str:
-    resolved = path.expanduser().resolve()
-    try:
-        return resolved.relative_to(cwd.expanduser().resolve()).as_posix()
-    except ValueError:
-        return resolved.as_posix()
-
-
-def format_file_reference(path: Path, cwd: Path) -> str:
-    value = _display_path(path, cwd)
-    if path.expanduser().resolve().is_dir():
-        value += "/"
-    if '"' in value or "\n" in value or "\r" in value:
-        raise ValueError(f"Pi file references cannot safely represent this path: {value!r}")
-    return f'@"{value}"' if any(character.isspace() for character in value) else f"@{value}"
-
-
-def serialize_draft(draft: Draft, cwd: Path) -> str:
-    text = draft.text.rstrip()
-    inline_ids: set[str] = set()
-    replacements: list[tuple[str, str]] = []
-    for attachment in sorted(
-        draft.attachments,
-        key=lambda item: len(item.editor_token),
-        reverse=True,
-    ):
-        if attachment.editor_token not in text:
-            continue
-        placeholder = f"__GW_SERIALIZED_ATTACHMENT_{attachment.id}__"
-        text = text.replace(attachment.editor_token, placeholder)
-        replacements.append((placeholder, format_file_reference(attachment.source, cwd)))
-        inline_ids.add(attachment.id)
-    for placeholder, reference in replacements:
-        text = text.replace(placeholder, reference)
-
-    orphaned_references = [
-        format_file_reference(attachment.source, cwd)
-        for attachment in draft.attachments
-        if attachment.id not in inline_ids
-    ]
-    if not orphaned_references:
-        return text
-
-    attachment_block = "Referenced attachments:\n" + "\n".join(
-        f"- {reference}" for reference in orphaned_references
-    )
-    return f"{text}\n\n{attachment_block}" if text else attachment_block
 
 
 class PiBridgeClient:

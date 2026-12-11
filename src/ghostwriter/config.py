@@ -14,7 +14,12 @@ from urllib.parse import urlsplit
 
 from platformdirs import user_config_path
 
-from .files import DEFAULT_SKIPPED_DIRECTORIES
+from .files import (
+    DEFAULT_SKIPPED_DIRECTORIES,
+    FILE_INDEXERS,
+    MAX_INDEXED_FILES,
+    FileIndexer,
+)
 from .model import PathDisplay
 
 CONFIG_VERSION = 1
@@ -204,6 +209,16 @@ class FileSearchConfig:
     skipped_directories: tuple[str, ...] = DEFAULT_SKIPPED_DIRECTORIES
     ignore_files: tuple[Path, ...] = ()
     fzf_options: tuple[str, ...] = ()
+    search_roots: tuple[Path, ...] = ()
+    priority_directories: tuple[str, ...] = ()
+    exclude_patterns: tuple[str, ...] = ()
+    exclude_paths: tuple[Path, ...] = ()
+    respect_gitignore: bool = False
+    max_depth: int | None = None
+    max_indexed_files: int = MAX_INDEXED_FILES
+    indexer: FileIndexer = "auto"
+    system_search: bool = True
+    system_search_roots: tuple[Path, ...] = ()
 
     @classmethod
     def from_dict(cls, data: object) -> FileSearchConfig:
@@ -215,12 +230,40 @@ class FileSearchConfig:
         skipped_data = data.get("skipDirectories", list(DEFAULT_SKIPPED_DIRECTORIES))
         ignore_data = data.get("ignoreFiles", [])
         options_data = data.get("fzfOptions", [])
+        search_roots_data = data.get("searchRoots", [])
+        priority_dirs_data = data.get("priorityDirectories", [])
+        exclude_patterns_data = data.get("excludePatterns", [])
+        exclude_paths_data = data.get("excludePaths", [])
+        respect_gitignore = data.get("respectGitignore", False)
+        max_depth = data.get("maxDepth", None)
+        max_indexed_files = data.get("maxIndexedFiles", MAX_INDEXED_FILES)
+        indexer = data.get("indexer", "auto")
+        system_search = data.get("systemSearch", True)
+        system_roots_data = data.get("systemSearchRoots", [])
+
         if not isinstance(include_hidden, bool):
             raise TypeError("fileSearch.includeHidden must be true or false")
         if not isinstance(use_global_options, bool):
             raise TypeError("fileSearch.useGlobalFzfOptions must be true or false")
+        if not isinstance(respect_gitignore, bool):
+            raise TypeError("fileSearch.respectGitignore must be true or false")
+        if not isinstance(system_search, bool):
+            raise TypeError("fileSearch.systemSearch must be true or false")
         if path_display not in {"auto", "full"}:
             raise ValueError("fileSearch.pathDisplay must be 'auto' or 'full'")
+        if indexer not in FILE_INDEXERS:
+            raise ValueError(f"fileSearch.indexer must be one of: {', '.join(FILE_INDEXERS)}")
+        if max_depth is not None and (
+            isinstance(max_depth, bool) or not isinstance(max_depth, int) or max_depth <= 0
+        ):
+            raise ValueError("fileSearch.maxDepth must be null or a positive integer")
+        if (
+            isinstance(max_indexed_files, bool)
+            or not isinstance(max_indexed_files, int)
+            or max_indexed_files <= 0
+        ):
+            raise ValueError("fileSearch.maxIndexedFiles must be a positive integer")
+
         if not isinstance(skipped_data, list) or not all(
             isinstance(item, str) and item.strip() for item in skipped_data
         ):
@@ -228,23 +271,47 @@ class FileSearchConfig:
         skipped = tuple(item.strip() for item in skipped_data)
         if any("/" in item or "\\" in item for item in skipped):
             raise ValueError("fileSearch.skipDirectories entries must be directory names")
-        if not isinstance(ignore_data, list) or not all(
-            isinstance(item, str) and item.strip() for item in ignore_data
-        ):
-            raise TypeError("fileSearch.ignoreFiles must be an array of paths")
-        if not isinstance(options_data, list) or not all(
-            isinstance(item, str) and item.strip() and "\0" not in item for item in options_data
-        ):
-            raise TypeError("fileSearch.fzfOptions must be an array of options")
         if len(set(skipped)) != len(skipped):
             raise ValueError("fileSearch.skipDirectories entries must be unique")
+
+        for field_name, raw_list in (
+            ("ignoreFiles", ignore_data),
+            ("searchRoots", search_roots_data),
+            ("excludePaths", exclude_paths_data),
+            ("systemSearchRoots", system_roots_data),
+        ):
+            if not isinstance(raw_list, list) or not all(
+                isinstance(item, str) and item.strip() and "\0" not in item for item in raw_list
+            ):
+                raise TypeError(f"fileSearch.{field_name} must be an array of paths")
+
+        for field_name, raw_list in (
+            ("fzfOptions", options_data),
+            ("priorityDirectories", priority_dirs_data),
+            ("excludePatterns", exclude_patterns_data),
+        ):
+            if not isinstance(raw_list, list) or not all(
+                isinstance(item, str) and item.strip() and "\0" not in item for item in raw_list
+            ):
+                raise TypeError(f"fileSearch.{field_name} must be an array of non-empty strings")
+
         return cls(
             include_hidden=include_hidden,
             use_global_fzf_options=use_global_options,
             path_display=path_display,
             skipped_directories=skipped,
-            ignore_files=tuple(Path(item).expanduser() for item in ignore_data),
+            ignore_files=tuple(Path(item.strip()).expanduser() for item in ignore_data),
             fzf_options=tuple(item.strip() for item in options_data),
+            search_roots=tuple(Path(item.strip()).expanduser() for item in search_roots_data),
+            priority_directories=tuple(item.strip() for item in priority_dirs_data),
+            exclude_patterns=tuple(item.strip() for item in exclude_patterns_data),
+            exclude_paths=tuple(Path(item.strip()).expanduser() for item in exclude_paths_data),
+            respect_gitignore=respect_gitignore,
+            max_depth=max_depth,
+            max_indexed_files=max_indexed_files,
+            indexer=indexer,
+            system_search=system_search,
+            system_search_roots=tuple(Path(item.strip()).expanduser() for item in system_roots_data),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -255,6 +322,16 @@ class FileSearchConfig:
             "skipDirectories": list(self.skipped_directories),
             "ignoreFiles": [str(path) for path in self.ignore_files],
             "fzfOptions": list(self.fzf_options),
+            "searchRoots": [str(path) for path in self.search_roots],
+            "priorityDirectories": list(self.priority_directories),
+            "excludePatterns": list(self.exclude_patterns),
+            "excludePaths": [str(path) for path in self.exclude_paths],
+            "respectGitignore": self.respect_gitignore,
+            "maxDepth": self.max_depth,
+            "maxIndexedFiles": self.max_indexed_files,
+            "indexer": self.indexer,
+            "systemSearch": self.system_search,
+            "systemSearchRoots": [str(path) for path in self.system_search_roots],
         }
 
 

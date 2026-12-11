@@ -8,6 +8,7 @@ import pytest
 from ghostwriter.files import (
     MAX_PREVIEW_BYTES,
     FileCompletion,
+    FileSearchIndex,
     build_file_index,
     existing_paths,
     find_file_completions,
@@ -187,3 +188,95 @@ def test_system_search_excludes_project_paths(
     matches = find_system_file_completions(project, "bug-report")
 
     assert matches == [FileCompletion(outside, outside.as_posix())]
+
+
+def test_file_search_index_respects_scope_priority_directory_priority_and_exclusions(
+    tmp_path: Path,
+) -> None:
+    project = tmp_path / "project"
+    extra_one = tmp_path / "notes"
+    extra_two = tmp_path / "archive"
+    excluded_dir = project / "generated"
+    for path in (
+        project / "docs" / "guide.md",
+        project / "misc" / "guide.md",
+        project / "src" / "bundle.min.js",
+        excluded_dir / "guide.md",
+        extra_one / "guide.md",
+        extra_two / "guide.md",
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("data", encoding="utf-8")
+
+    index = FileSearchIndex.build(
+        project,
+        search_roots=(extra_one, extra_two),
+        priority_directories=("docs",),
+        exclude_patterns=("*.min.js",),
+        exclude_paths=(excluded_dir,),
+        indexer="python",
+    )
+
+    matches = index.search("guide", limit=10)
+    paths = [match.path for match in matches]
+
+    assert paths == [
+        project / "docs" / "guide.md",
+        project / "misc" / "guide.md",
+        extra_one / "guide.md",
+        extra_two / "guide.md",
+    ]
+    assert index.search("bundle", limit=10) == []
+
+
+def test_file_search_index_fuzzy_matches_non_contiguous_without_fzf(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = tmp_path / "src" / "ghostwriter" / "app.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("pass", encoding="utf-8")
+    monkeypatch.setattr("ghostwriter.files.shutil.which", lambda _name: None)
+
+    index = FileSearchIndex.build(tmp_path)
+    matches = index.search("gwapp")
+
+    assert matches == [FileCompletion(target, "src/ghostwriter/app.py")]
+
+
+def test_rg_indexer_fallback_builds_files_and_parent_directories(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "ghostwriter.files.shutil.which",
+        lambda name: "/bin/rg" if name == "rg" else None,
+    )
+
+    def fake_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        assert command[0] == "/bin/rg"
+        assert "--files" in command
+        assert "--null" in command
+        return subprocess.CompletedProcess(command, 0, b"src/ghostwriter/app.py\0", b"")
+
+    monkeypatch.setattr("ghostwriter.files.subprocess.run", fake_run)
+
+    assert build_file_index(tmp_path) == [
+        "src/",
+        "src/ghostwriter/",
+        "src/ghostwriter/app.py",
+    ]
+
+
+def test_python_indexer_respects_max_depth(tmp_path: Path) -> None:
+    shallow = tmp_path / "top.md"
+    nested = tmp_path / "a" / "b" / "deep.md"
+    nested.parent.mkdir(parents=True)
+    shallow.write_text("top", encoding="utf-8")
+    nested.write_text("deep", encoding="utf-8")
+
+    items = build_file_index(tmp_path, max_depth=1, indexer="python")
+
+    assert "top.md" in items
+    assert "a/" in items
+    assert "a/b/deep.md" not in items

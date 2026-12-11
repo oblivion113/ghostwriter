@@ -171,8 +171,13 @@ PromptTextArea .prompt-template {
     background: transparent;
 }
 
-#remove-attachment {
+#attachment-actions {
+    height: 1;
     margin-bottom: 1;
+}
+
+#attachment-actions .tool-button {
+    min-width: 6;
 }
 
 #attachments {
