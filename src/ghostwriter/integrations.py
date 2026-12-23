@@ -52,6 +52,10 @@ def _default_pi_agent_dir() -> Path:
     return Path.home() / ".pi" / "agent"
 
 
+def default_skill_directories() -> tuple[Path, ...]:
+    return (_default_pi_agent_dir() / "skills", Path.home() / ".gemini/config/skills")
+
+
 def _default_antigravity_settings_path() -> Path:
     return Path.home() / ".gemini" / "antigravity-cli" / "settings.json"
 

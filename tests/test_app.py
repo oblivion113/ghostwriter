@@ -117,7 +117,7 @@ async def test_large_dictation_paste_survives_edit_and_resize(
 
 
 @pytest.mark.asyncio
-async def test_clear_button_removes_input_and_references_but_not_files(tmp_path: Path) -> None:
+async def test_select_all_delete_removes_input_and_references_but_not_files(tmp_path: Path) -> None:
     source = tmp_path / "context.txt"
     source.write_text("Keep this file")
     app = GhostwriterApp(config_store=ConfigStore(tmp_path / "config.json"))
@@ -127,7 +127,8 @@ async def test_clear_button_removes_input_and_references_but_not_files(tmp_path:
     async with app.run_test(size=(80, 28)) as pilot:
         app._add_attachment(source)
         await pilot.pause()
-        await pilot.click("#clear")
+        await pilot.click("#select-all")
+        await pilot.click("#delete")
         await pilot.pause()
         assert app.query_one("#prompt-editor").text == ""
         assert app.draft.attachments == []
@@ -316,7 +317,7 @@ async def test_slash_completion_routes_to_skills_and_prompts(tmp_path: Path) -> 
         await pilot.press("/")
         await pilot.pause()
         assert [option.prompt.plain for option in options.options] == [
-            "/skill:\nBrowse Skills available in the selected session",
+            "/skill:\nBrowse project, global, and session Skills",
             "/prompt:\nBrowse Prompt templates",
         ]
 
@@ -486,7 +487,7 @@ async def test_prompt_picker_inserts_and_expands_without_changing_slash_completi
 
         actions = [
             screen.query_one(f"#prompt-template-{name}")
-            for name in ("insert", "expand", "open-folder", "cancel")
+            for name in ("insert", "expand", "open-folder")
         ]
         assert len({button.region.y for button in actions}) == 1
         assert not screen.query("#prompt-template-replace")
@@ -751,7 +752,8 @@ def test_settings_omit_textual_layout_commands_and_offer_comfortable_themes() ->
     }
 
     assert command_titles.isdisjoint({"Screenshot", "Keys", "Maximize", "Minimize"})
-    assert {"Open config", "Refresh", "Theme", "Quit", "Keymap"} <= command_titles
+    assert {"Open config", "Refresh", "Theme", "Quit", "Customize folders"} <= command_titles
+    assert "Keymap" not in command_titles
     assert set(app.available_themes) == set(app.COMFORTABLE_THEMES)
     assert all(theme.dark for theme in app.available_themes.values())
 
@@ -849,8 +851,10 @@ async def test_settings_controls_and_dismissal(tmp_path: Path) -> None:
         assert "ctrl+s" not in app.active_bindings
         assert editor_pane.region.y == 0
         assert settings.label.plain == "Settings"
-        assert settings.region.right == editor_pane.region.right
-        assert settings.region.y == app.query_one("#clear").region.y
+        assert app.query_one("#inject").region.right == editor_pane.region.right
+        assert settings.region.y == app.query_one("#select-all").region.y
+        assert not app.query("#clear, #add-attachment, #status, Footer")
+        assert not app.query_one("#copy").display
 
         await pilot.click("#settings-menu")
         await pilot.pause()
@@ -911,28 +915,16 @@ async def test_settings_and_keymap_resize_and_scroll_without_reflowing_editor(tm
         assert choices.scroll_y > 0
         await pilot.press("escape")
         assert app.default_screen.has_class("stacked")
-        assert app.query_one("#settings-menu").region.right == editor_pane.region.right
-        settings_button = app.query_one("#settings-menu")
-        assert settings_button.region.y == app.query_one("#copy").region.y
-        toolbar = app.query_one("#actions")
-        assert toolbar.max_scroll_x > 0
-        settings_region = settings_button.region
-        app.query_one("#clear").focus()
-        await pilot.pause(delay=0.15)
-        assert toolbar.scroll_x > 0
-        assert settings_button.region == settings_region
-
-        await pilot.press("f2", "k", "e", "y")
-        settings = app.screen
-        search = settings.query_one(Input)
-        await pilot.press("enter")
+        assert app.query_one("#inject").region.right == editor_pane.region.right
+        assert app.query_one("#folder-row").region.bottom <= editor_pane.region.bottom
+        await pilot.click("#help")
         await pilot.pause()
         assert isinstance(app.screen, KeymapScreen)
         assert_centered_dialog(app)
         assert not app.default_screen.query("HelpPanel, KeyPanel")
         keymap = app.screen.query_one("#keymap-scroll", VerticalScroll)
         table = app.screen.query_one("#keymap-table", Static).content
-        assert any(cell.plain == "Copy prompt" for cell in table.columns[1].cells)
+        assert any("Copy selection" in cell.plain for cell in table.columns[1].cells)
         assert any(cell.plain == "Select all" for cell in table.columns[1].cells)
         assert app.focused is keymap
         assert keymap.max_scroll_y > 0
@@ -942,15 +934,9 @@ async def test_settings_and_keymap_resize_and_scroll_without_reflowing_editor(tm
         await pilot.pause()
         assert_centered_dialog(app)
         assert not app.screen.has_class("settings-compact")
-        await pilot.click("#settings-back")
-        assert app.screen is settings
-        assert_centered_dialog(app)
-        assert not settings.has_class("settings-compact")
-        assert search.value == "key"
-        assert app.focused is search
-        await pilot.press("enter", "escape")
-        assert app.screen is settings
-        await pilot.press("escape")
+        await pilot.click("#settings-close")
+        assert app.screen is app.default_screen
+        await pilot.press("f1", "escape")
         assert app.screen is app.default_screen
         assert editor_pane.region == original_region
         assert app.focused is app.query_one("#prompt-editor")
@@ -1040,7 +1026,7 @@ async def test_layout_uses_aspect_ratio_and_splitter_is_draggable(tmp_path: Path
         assert app.query_one("#prompt-region").size.height < original_prompt_cells
         settings = app.query_one("#settings-menu")
         assert settings.region.y < original_toolbar_y
-        assert settings.region.y == app.query_one("#copy").region.y
+        assert settings.region.y == app.query_one("#select-all").region.y
 
     compact_app = GhostwriterApp()
     compact_app.draft = Draft(text="")
@@ -1131,6 +1117,7 @@ async def test_copy_button_copies_formatted_prompt_with_resolved_paths(
         editor = app.query_one("#prompt-editor")
         editor.cursor_location = (2, len("Line 2 "))
         app._add_attachment(source)
+        await pilot.click("#select-all")
         await pilot.click("#copy")
         await pilot.pause()
 

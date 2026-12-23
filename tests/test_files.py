@@ -102,6 +102,26 @@ def test_fzf_ranks_non_contiguous_path_matches(
     assert matches == [FileCompletion(source, "src/ghostwriter/app.py")]
 
 
+def test_fzf_preserves_files_folder_priority_before_limiting_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    folder = tmp_path / "files"
+    extra = tmp_path / "extra"
+    for root in (folder, extra):
+        root.mkdir()
+        (root / "match.md").touch()
+    index = FileSearchIndex.build(folder, search_roots=(extra,), indexer="python")
+    monkeypatch.setattr("ghostwriter.files.shutil.which", lambda name: "/bin/fzf")
+
+    def reversed_results(command, **kwargs):
+        labels = kwargs["input"].rstrip(b"\0").split(b"\0")
+        return subprocess.CompletedProcess(command, 0, b"\0".join(reversed(labels)) + b"\0")
+
+    monkeypatch.setattr("ghostwriter.files.subprocess.run", reversed_results)
+    result = index.search("match", fzf_options=("--exact",), limit=1)
+    assert [match.path for match in result] == [folder / "match.md"]
+
+
 def test_incomplete_home_query_remains_editable(tmp_path: Path) -> None:
     assert find_file_completions(tmp_path, "~.", []) == []
 

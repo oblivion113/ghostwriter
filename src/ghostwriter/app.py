@@ -25,7 +25,6 @@ from textual.timer import Timer
 from textual.widgets import (
     Button,
     DataTable,
-    Footer,
     Label,
     OptionList,
     Select,
@@ -33,7 +32,7 @@ from textual.widgets import (
     TextArea,
 )
 from textual.widgets.option_list import Option
-from textual.widgets.text_area import TextAreaTheme
+from textual.widgets.text_area import Selection, TextAreaTheme
 from textual.worker import get_current_worker
 
 from .clipboard import copy_to_system_clipboard
@@ -52,16 +51,15 @@ from .config import (
     FileSearchConfig,
     RewriteApiConfig,
     RewriteConfig,
-    UIConfig,
     open_config_file,
     open_desktop_path,
 )
 from .editor_target import EditorTargetProvider, discover_local_skills
+from .file_screens import FileChoice, FileTreeScreen, FolderInput
 from .files import (
     FileCompletion,
     FileSearchIndex,
     can_search_system_files,
-    choose_native_paths,
     find_file_completions,
     find_system_file_completions,
     looks_like_image,
@@ -79,7 +77,7 @@ from .model import (
     serialize_draft,
 )
 from .pi import PiBridgeClient
-from .prompt_screens import PromptTemplateScreen
+from .prompt_screens import FolderSettingsScreen, PromptTemplateScreen
 from .prompt_templates import (
     PROMPT_REFERENCE_PATTERN,
     PromptTemplate,
@@ -187,18 +185,57 @@ class PromptPane(Vertical):
 
     def __init__(self) -> None:
         super().__init__(id="editor-pane")
-        self.prompt_split = 0.8
+        self.prompt_split = 1.0
 
     def on_resize(self, event: Resize) -> None:
         self.resize_prompt(event.size.height)
 
     def resize_prompt(self, height: int) -> None:
         prompt = self.query_one("#prompt-region", Vertical)
-        # Reserve the section title, drag handle, and toolbar (including its margin).
-        prompt.styles.height = min(int(height * self.prompt_split), max(8, height - 4))
+        self.set_class(height < 17, "short")
+        self.set_class(self.size.width < 72, "narrow")
+        reserved = 6 if height < 17 else 8
+        prompt.styles.height = max(3, min(int(height * self.prompt_split), height - reserved))
 
 
 class PromptTextArea(TextArea):
+    BINDINGS: ClassVar[list[Binding]] = [
+        Binding("ctrl+a,super+a", "select_all", "Select all"),
+        Binding("f9", "select_paragraph", "Select paragraph"),
+    ]
+
+    def action_select_paragraph(self) -> None:
+        lines = self.document.lines
+        first = last = self.cursor_location[0]
+        if not lines[first].strip():
+            return
+        while first and lines[first - 1].strip():
+            first -= 1
+        while last + 1 < len(lines) and lines[last + 1].strip():
+            last += 1
+        self.selection = Selection((first, 0), (last, len(lines[last])))
+        self.record_cursor_width()
+
+    def rewrite_range(self, attachments: Sequence[Attachment]) -> Selection:
+        """Return the exact range to replace, rejecting partial attachment markers."""
+        if self.selection.is_empty:
+            row = self.document.line_count - 1
+            return Selection((0, 0), (row, len(self.document.get_line(row))))
+        for row, column in self.selection:
+            line = self.document.get_line(row)
+            for attachment in attachments:
+                token = attachment.editor_token
+                offset = line.find(token, max(0, column - len(token) + 1))
+                if 0 <= offset < column:
+                    raise ValueError("Select the complete attachment marker to rewrite it.")
+        return Selection(*sorted(self.selection))
+
+    def action_copy(self) -> None:
+        text = self.selected_text
+        if text:
+            self.app.copy_to_clipboard(text)
+            copy_to_system_clipboard(text)
+
     COMPONENT_CLASSES = TextArea.COMPONENT_CLASSES | {
         "prompt-attachment",
         "prompt-skill",
@@ -280,8 +317,11 @@ class GhostwriterApp(App[None]):
 
     BINDINGS: ClassVar[list[Binding]] = [
         Binding("ctrl+enter", "inject", "Inject / Return", priority=True),
-        Binding("f5", "copy_prompt", "Copy prompt"),
-        Binding("ctrl+o", "choose_file", "Attach files"),
+        Binding("f1", "help", "Help"),
+        Binding("f5", "copy_prompt", "Copy selection or prompt (formatted)"),
+        Binding("ctrl+o", "choose_file", "File tree"),
+        Binding("ctrl+g", "edit_folder", "Edit Files folder"),
+        Binding("ctrl+b", "prompts", "Skills & Prompts"),
         Binding("ctrl+r", "refresh_targets", "Refresh"),
         Binding("f2", "settings", "Settings"),
         Binding("ctrl+p", "settings", "Settings", show=False),
@@ -316,7 +356,9 @@ class GhostwriterApp(App[None]):
             self.target_providers = tuple(target_providers)
         elif self.edit_path is not None:
             self.target_providers = (
-                EditorTargetProvider(self.edit_path, caller=self.edit_caller),
+                EditorTargetProvider(
+                    self.edit_path, caller=self.edit_caller, include_global_skills=False
+                ),
             )
         else:
             self.target_providers = (PiBridgeClient(),)
@@ -327,7 +369,7 @@ class GhostwriterApp(App[None]):
         self.selected_target_id: str | None = None
         self.selected_attachment_id: str | None = None
         self.initial_paths = initial_paths or []
-        self._prompt_editor: TextArea | None = None
+        self._prompt_editor: PromptTextArea | None = None
         self._image_preview: Any | None = None
         self._shared_http_client: httpx.AsyncClient | None = None
         rewrite_config = self.config.rewrite
@@ -338,19 +380,17 @@ class GhostwriterApp(App[None]):
             instructions=rewrite_config.instructions,
             prompt=rewrite_config.prompt,
         )
-        self.prompt_templates = load_prompt_templates(
-            self.config.prompt_templates.directory
-        )
+        self.prompt_templates: list[PromptTemplate] = []
         self._completion_candidates: list[FileCompletion | NamedCompletion] = []
         self._completion_kind: CompletionKind | None = None
+        self._folder_override: Path | None = None
         self._file_index_root: Path | None = None
         self._file_index: list[str] = []
         self._file_search_index: FileSearchIndex | None = None
         self._file_index_building_root: Path | None = None
         self._system_completion_cache: dict[tuple[Path, str], list[FileCompletion]] = {}
         self._system_completion_timer: Timer | None = None
-        self._local_skills_root: Path | None = None
-        self._local_skills: tuple[Skill, ...] = ()
+        self._skill_catalog: tuple[Skill, ...] | None = None
         self._attachment_counts: dict[str, int] = {}
         self._stacked = False
         self._horizontal_split = 0.74
@@ -366,34 +406,67 @@ class GhostwriterApp(App[None]):
         return Draft(text=content)
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
-        if action == "inject":
+        if action in {
+            "inject",
+            "copy_prompt",
+            "choose_file",
+            "refresh_targets",
+            "help",
+            "prompts",
+            "rewrite",
+            "quick_rewrite",
+            "expand_prompts",
+            "edit_folder",
+        }:
             return not isinstance(self.screen, ModalScreen)
         return True
 
     def get_system_commands(self, screen: Screen) -> Iterable[SystemCommand]:
         """List Ghostwriter's settings without Textual's widget layout commands."""
         yield SystemCommand(
-            "Keymap", "Keyboard shortcuts for the prompt editor",
-            lambda: self.push_screen(KeymapScreen(screen)),
+            "Customize folders",
+            "Change the Prompt folder and global Skill folders",
+            self.action_configure_folders,
         )
         yield SystemCommand("Theme", "Change the interface colors", self.search_themes)
         yield SystemCommand(
-            "Configure rewrite API", "Set the API key, base URL, and model",
+            "Configure rewrite API",
+            "Set the API key, base URL, and model",
             self.action_configure_api,
         )
         yield SystemCommand(
-            "Configure integrations", "Set up Pi or Antigravity CLI",
+            "Configure integrations",
+            "Set up Pi or Antigravity CLI",
             self.action_configure_integrations,
         )
         yield SystemCommand(
-            "Open config", "Open Ghostwriter's configuration file in the default editor",
+            "Open config",
+            "Open Ghostwriter's configuration file in the default editor",
             self._open_config_command,
         )
         yield SystemCommand(
-            "Refresh", "Reload config, targets, Prompts, Skills, and file search",
+            "Refresh",
+            "Reload config, targets, Prompts, Skills, and file search",
             self._reload_config_command,
         )
         yield SystemCommand("Quit", "Exit Ghostwriter", self.action_quit)
+
+    def action_help(self) -> None:
+        self.screen.set_focus(self._prompt_editor)
+        self.push_screen(KeymapScreen(self.screen))
+
+    def action_configure_folders(self) -> None:
+        try:
+            config = self.config_store.reload()
+        except (OSError, TypeError, ValueError) as error:
+            self.notify(str(error), severity="error")
+            return
+        self.push_screen(FolderSettingsScreen(config, self._save_folders))
+
+    def _save_folders(self, changes: dict[str, object]) -> None:
+        self.config_store.update(changes)
+        self._reload_config()
+        self.notify("Folders updated")
 
     def action_settings(self) -> None:
         if isinstance(self.screen, ModalScreen):
@@ -405,7 +478,8 @@ class GhostwriterApp(App[None]):
         names = sorted(self.available_themes, key=lambda name: (name != self.theme, name))
         commands = (
             SystemCommand(
-                name, "Current theme" if name == self.theme else "",
+                name,
+                "Current theme" if name == self.theme else "",
                 partial(setattr, self, "theme", name),
             )
             for name in names
@@ -421,70 +495,94 @@ class GhostwriterApp(App[None]):
         )
         with Horizontal(id="workspace"):
             with PromptPane():
-                yield Label("PROMPT", classes="section-title")
+                with Horizontal(id="prompt-header"):
+                    yield Label("PROMPT", classes="section-title")
+                    yield Static("", id="progress", markup=False)
                 with Vertical(id="prompt-region"):
                     yield PromptTextArea(
                         self.draft.text,
                         id="prompt-editor",
                         soft_wrap=True,
                         show_line_numbers=False,
-                        placeholder="Compose here; type @ for files or / for Prompts and Skills…",
+                        placeholder="Compose here; type @ for files or / for Skills and Prompts…",
                     )
                     yield OptionList(id="prompt-completions", markup=False, compact=True)
                 yield DragHandle(id="height-handle")
                 with HorizontalScroll(id="actions", can_focus=False):
                     yield Button(
-                        "Attach",
-                        id="add-attachment",
+                        "All",
+                        id="select-all",
                         classes="tool-button",
                         compact=True,
                         flat=True,
-                        tooltip="Choose one or more files (Ctrl+O)",
+                        tooltip="Select all (Ctrl+A or F7)",
                     )
+                    for key, label, hint in (
+                        ("copy", "Copy", "Copy formatted selection (F5)"),
+                        ("rewrite", "Rewrite", "Rewrite selection (F4); quick rewrite (F8)"),
+                        ("delete", "Delete", "Delete selection, not source files"),
+                    ):
+                        yield Button(
+                            label,
+                            id=key,
+                            classes="tool-button selection-action",
+                            compact=True,
+                            flat=True,
+                            tooltip=hint,
+                        )
                     yield Button(
-                        "Prompts",
+                        "Skills & Prompts",
                         id="prompts",
                         classes="tool-button",
                         compact=True,
                         flat=True,
-                        tooltip="Browse Prompt templates; press F3 to expand references",
+                        tooltip="Browse Skills & Prompts (Ctrl+B)",
                     )
-                    yield Button(
-                        primary_label,
-                        id="inject",
-                        classes="tool-button primary-action",
-                        compact=True,
-                        flat=True,
-                        tooltip=primary_tooltip,
-                    )
-                    yield Button(
-                        "Copy",
-                        id="copy",
-                        classes="tool-button",
-                        compact=True,
-                        flat=True,
-                        tooltip="Copy formatted prompt with @paths to clipboard (F5)",
-                    )
-                    yield Button(
-                        "Rewrite",
-                        id="rewrite",
-                        classes="tool-button",
-                        compact=True,
-                        flat=True,
-                        tooltip="Translate or tidy (F4 for options, F8 for quick run)",
-                    )
-                    yield Button(
-                        "Clear",
-                        id="clear",
-                        classes="tool-button",
-                        compact=True,
-                        flat=True,
-                        tooltip="Clear all input and attachment references (files stay on disk)",
-                    )
-                    yield Button(
-                        "Settings", id="settings-menu", classes="tool-button",
-                        compact=True, flat=True, tooltip="Open Settings (F2)",
-                    )
+                    with Horizontal(id="utility-actions"):
+                        yield Button(
+                            "Help",
+                            id="help",
+                            classes="tool-button",
+                            compact=True,
+                            flat=True,
+                            tooltip="Keyboard shortcuts (F1)",
+                        )
+                        yield Button(
+                            "Settings",
+                            id="settings-menu",
+                            classes="tool-button",
+                            compact=True,
+                            flat=True,
+                            tooltip="Open Settings (F2)",
+                        )
+                        yield Button(
+                            primary_label,
+                            id="inject",
+                            classes="tool-button primary-action",
+                            compact=True,
+                            flat=True,
+                            tooltip=primary_tooltip,
+                        )
+                with Vertical(id="files-panel"):
+                    yield Label("FILES", id="folder-name", classes="section-title", markup=False)
+                    with Horizontal(id="folder-row"):
+                        yield FolderInput(Path.cwd())
+                        yield Button(
+                            "Tree",
+                            id="browse-files",
+                            classes="tool-button",
+                            compact=True,
+                            flat=True,
+                            tooltip="Choose folder or insert files (Ctrl+O)",
+                        )
+                        yield Button(
+                            "↺",
+                            id="reset-folder",
+                            classes="tool-button icon-button",
+                            compact=True,
+                            flat=True,
+                            tooltip="Follow target folder",
+                        )
             yield DragHandle(id="width-handle")
             with VerticalScroll(id="side-pane"):
                 yield Label("TARGET SESSION", classes="section-title")
@@ -542,15 +640,13 @@ class GhostwriterApp(App[None]):
                     soft_wrap=False,
                     show_line_numbers=False,
                 )
-        yield Static("Ready", id="status")
-        yield Footer()
 
     def on_resize(self, event: Resize) -> None:
         self._apply_split(event.size)
 
     def on_mount(self) -> None:
         self.theme_changed_signal.subscribe(self, self._persist_theme, immediate=True)
-        self._prompt_editor = self.query_one("#prompt-editor", TextArea)
+        self._prompt_editor = self.query_one(PromptTextArea)
         table = self.query_one("#attachments", DataTable)
         table.add_column("Attachment")
         table.add_column("Refs")
@@ -560,7 +656,7 @@ class GhostwriterApp(App[None]):
         self._apply_split(self.size)
         if self.config_store.recovered_path is not None:
             self.notify(
-                f"Invalid config was moved to {self.config_store.recovered_path}",
+                f"Invalid settings preserved at {self.config_store.recovered_path}",
                 severity="warning",
             )
         if self._reconcile_attachments(self.draft.text):
@@ -570,11 +666,8 @@ class GhostwriterApp(App[None]):
         self.action_refresh_targets()
         if not self.is_headless:
             self.run_worker(self._clear_legacy_image_cache(), group="cache-cleanup")
-        for path in self.initial_paths:
-            try:
-                self._add_attachment(path)
-            except (OSError, ValueError) as error:
-                self.notify(str(error), severity="error")
+        if self.initial_paths:
+            self._add_paths(self.initial_paths)
         self.query_one("#prompt-editor", TextArea).focus()
 
     async def on_unmount(self) -> None:
@@ -615,7 +708,7 @@ class GhostwriterApp(App[None]):
         except (OSError, TypeError, ValueError) as error:
             self.notify(f"Could not read API settings: {error}", severity="error")
             return
-        self.push_screen(ApiSettingsScreen(api, self._save_api_settings))
+        self.push_screen(ApiSettingsScreen(api, partial(self._save_api_settings, original=api)))
 
     def action_configure_integrations(self) -> None:
         self.run_worker(
@@ -667,18 +760,26 @@ class GhostwriterApp(App[None]):
             "Integration setup finished with errors" if errors else "Integrations updated"
         )
 
-    def _save_api_settings(self, api: RewriteApiConfig) -> None:
-        current = self.config_store.reload()
-        updated = replace(current, rewrite=replace(current.rewrite, api=api))
-        self.config_store.save(updated)
-        self.config = updated
-        self.rewrite_defaults = replace(self.rewrite_defaults, api=api)
+    def _save_api_settings(
+        self,
+        api: RewriteApiConfig,
+        *,
+        original: RewriteApiConfig | None = None,
+    ) -> None:
+        previous = (original or self.config.rewrite.api).to_dict()
+        changes = {
+            f"rewrite.api.{key}": value
+            for key, value in api.to_dict().items()
+            if value != previous[key]
+        }
+        saved = self.config_store.update(changes).rewrite.api
+        self.config = replace(self.config, rewrite=replace(self.config.rewrite, api=saved))
+        self.rewrite_defaults = replace(self.rewrite_defaults, api=saved)
         self.notify("API settings saved")
 
     def _refresh_application(self) -> None:
         self._reload_config()
         self.action_refresh_targets()
-        self._set_status("Application refreshed")
 
     def _reload_config_command(self) -> None:
         try:
@@ -691,6 +792,8 @@ class GhostwriterApp(App[None]):
     def _reload_config(self) -> RewriteConfig:
         previous_file_search = self.config.file_search
         config = self.config_store.reload()
+        if config.skill_directories != self.config.skill_directories:
+            self._skill_catalog = None
         self.config = config
         rewrite = config.rewrite
         current = self.rewrite_defaults
@@ -711,9 +814,7 @@ class GhostwriterApp(App[None]):
         )
         if config.file_search != previous_file_search:
             self._invalidate_file_index()
-        self.prompt_templates = load_prompt_templates(
-            config.prompt_templates.directory
-        )
+        self.prompt_templates = load_prompt_templates(config.prompt_templates.directory)
         if self.theme != config.ui.theme:
             self.theme = config.ui.theme
         self._refresh_attachment_markers()
@@ -722,20 +823,19 @@ class GhostwriterApp(App[None]):
     def _persist_theme(self, theme: Theme) -> None:
         if theme.name == self.config.ui.theme:
             return
-        updated = replace(self.config, ui=UIConfig(theme=theme.name))
         try:
-            self.config_store.save(updated)
-        except OSError as error:
+            updated = self.config_store.update({"ui.theme": theme.name})
+        except (OSError, TypeError, ValueError) as error:
             self.notify(f"Could not save theme: {error}", severity="warning")
         else:
-            self.config = updated
+            self.config = replace(self.config, ui=updated.ui)
 
     def _capture_text(self) -> None:
         if self._prompt_editor is not None:
             self.draft.text = self._prompt_editor.text
 
     def _set_status(self, message: str) -> None:
-        self.query_one("#status", Static).update(message)
+        self.query_one("#progress", Static).update(message)
 
     def _write_edit_file(self, serialized: str) -> None:
         assert self.edit_path is not None
@@ -780,83 +880,69 @@ class GhostwriterApp(App[None]):
         editor.insert(f"{prefix}{token}{suffix}")
 
     def _add_attachment(self, path: Path) -> None:
-        source = path.expanduser().resolve(strict=True)
-        if not source.is_file() and not source.is_dir():
-            raise ValueError(f"Not a file or directory: {source}")
+        self._add_paths((path,))
 
-        existing = next((item for item in self.draft.attachments if item.source == source), None)
-        if existing is not None:
-            self._insert_token_at_cursor(existing.editor_token)
-            self._capture_text()
-            self._refresh_attachment_table(self.draft.text)
-            self._persist_draft()
-            count = self._attachment_counts.get(existing.id, 1)
-            self._set_status(f"Referenced {existing.display_path} (×{count})")
-            return
-
-        if source.is_dir():
-            kind = "directory"
-        else:
-            kind = "image" if looks_like_image(source) else "file"
-        attachment = Attachment(
-            kind=kind,
-            source_path=str(source),
-            editor_path=format_attachment_editor_path(
-                source,
-                self._project_root(),
-                is_directory=kind == "directory",
-                path_display=self.config.file_search.path_display,
-            ),
-        )
-        if any(item.editor_token == attachment.editor_token for item in self.draft.attachments):
-            raise ValueError(f"An attachment named {source.name!r} is already present")
-
-        self.draft.attachments.append(attachment)
-        self._insert_token_at_cursor(attachment.editor_token)
-        self._capture_text()
-        self._refresh_attachment_table(self.draft.text)
-        self._persist_draft()
-        self._set_status(f"Attached {attachment.display_path}")
-
-    def _add_paths(self, paths: list[Path]) -> None:
+    def _add_paths(self, paths: Sequence[Path]) -> None:
+        """Insert a batch as one editor operation and one draft write."""
+        root = self._project_root()
+        known = {item.source: item for item in self.draft.attachments}
+        markers = {item.editor_token for item in known.values()}
+        tokens: list[str] = []
         failures: list[str] = []
         for path in paths:
             try:
-                self._add_attachment(path)
-            except (OSError, ValueError) as error:
+                source = path.expanduser().resolve(strict=True)
+                if source not in known:
+                    directory = source.is_dir()
+                    if not directory and not source.is_file():
+                        raise ValueError(f"Not a file or directory: {source}")
+                    item = Attachment(
+                        kind="directory"
+                        if directory
+                        else ("image" if looks_like_image(source) else "file"),
+                        source_path=str(source),
+                        editor_path=format_attachment_editor_path(
+                            source,
+                            root,
+                            is_directory=directory,
+                            path_display=self.config.file_search.path_display,
+                        ),
+                    )
+                    if item.editor_token in markers:
+                        raise ValueError(f"An attachment named {source.name!r} is already present")
+                    known[source] = item
+                    markers.add(item.editor_token)
+                    self.draft.attachments.append(item)
+                tokens.append(known[source].editor_token)
+            except (OSError, RuntimeError, ValueError) as error:
                 failures.append(str(error))
+        if tokens:
+            self._insert_token_at_cursor(" ".join(tokens))
+            self._capture_text()
+            self._refresh_attachment_table(self.draft.text)
+            self._persist_draft()
         if failures:
             self.notify("\n".join(failures), severity="error")
         self.query_one("#prompt-editor", TextArea).focus()
 
-    def _open_file_picker(self) -> None:
-        def choose() -> None:
-            try:
-                paths = choose_native_paths(multiple=True, title="Attach files")
-            except OSError as error:
-                self.call_from_thread(self.notify, str(error), severity="error")
-                return
-            if paths:
-                self.call_from_thread(self._add_paths, paths)
-
-        self.run_worker(choose, thread=True, exclusive=True, group="file-picker")
-
-    def _open_replace_file_picker(self) -> None:
-        if self.selected_attachment_id is None:
+    def _open_file_picker(self, *, replace: bool = False) -> None:
+        attachment_id = self.selected_attachment_id if replace else None
+        if replace and not attachment_id:
             self.notify("Select an attachment first", severity="warning")
             return
-        attachment_id = self.selected_attachment_id
 
-        def choose() -> None:
-            try:
-                paths = choose_native_paths(multiple=False, title="Replace attachment")
-            except OSError as error:
-                self.call_from_thread(self.notify, str(error), severity="error")
+        def apply(choice: FileChoice | None) -> None:
+            if not choice:
                 return
-            if paths:
-                self.call_from_thread(self._apply_replace_attachment, attachment_id, paths[0])
+            if choice.folder is not None:
+                self._set_folder(choice.folder)
+            elif attachment_id:
+                self._apply_replace_attachment(attachment_id, choice.paths[0])
+            else:
+                self._add_paths(choice.paths)
 
-        self.run_worker(choose, thread=True, exclusive=True, group="file-picker")
+        self.screen.set_focus(self._prompt_editor)
+        self.push_screen(FileTreeScreen(self._search_root(), replace=replace), apply)
 
     def _apply_replace_attachment(self, attachment_id: str, new_path: Path) -> None:
         try:
@@ -873,13 +959,17 @@ class GhostwriterApp(App[None]):
         if not source.is_file() and not source.is_dir():
             raise ValueError(f"Not a file or directory: {source}")
         if old.source == source:
-            self._set_status("Attachment unchanged")
+            self.notify("Attachment unchanged")
             return
 
         editor = self.query_one("#prompt-editor", TextArea)
         old_token = old.editor_token
         existing = next(
-            (item for item in self.draft.attachments if item.id != attachment_id and item.source == source),
+            (
+                item
+                for item in self.draft.attachments
+                if item.id != attachment_id and item.source == source
+            ),
             None,
         )
         if existing is not None:
@@ -889,7 +979,11 @@ class GhostwriterApp(App[None]):
             ]
             target_attachment = existing
         else:
-            kind = "directory" if source.is_dir() else ("image" if looks_like_image(source) else "file")
+            kind = (
+                "directory"
+                if source.is_dir()
+                else ("image" if looks_like_image(source) else "file")
+            )
             new_editor_path = format_attachment_editor_path(
                 source,
                 self._project_root(),
@@ -915,7 +1009,6 @@ class GhostwriterApp(App[None]):
         self._show_attachment_preview(target_attachment)
         self._persist_draft()
         editor.focus()
-        self._set_status(f"Replaced all references with {target_attachment.display_path}")
 
     def _insert_selected_attachment(self) -> None:
         if self.selected_attachment_id is None:
@@ -931,14 +1024,52 @@ class GhostwriterApp(App[None]):
         self._capture_text()
         self._refresh_attachment_table(self.draft.text)
         self._persist_draft()
-        count = self._attachment_counts.get(attachment.id, 1)
         self.query_one("#prompt-editor", TextArea).focus()
-        self._set_status(f"Referenced {attachment.display_path} (×{count})")
 
     def _project_root(self) -> Path:
         target = self._selected_target()
         root = target.cwd if target is not None else Path.cwd()
         return root.expanduser().resolve()
+
+    def _search_root(self) -> Path:
+        return self._folder_override or self._project_root()
+
+    def _display_folder(self) -> None:
+        folder = self._search_root()
+        field = self.query_one(FolderInput)
+        field.base = folder
+        field.value = str(folder)
+        field.tooltip = Text(f"{folder} · Tab to complete, Enter to apply, Esc to cancel")
+        title = Text("FILES   ")
+        title.append(folder.name or folder.anchor, style="#d7dbe2")
+        self.query_one("#folder-name", Label).update(title)
+        self.query_one("#reset-folder", Button).disabled = self._folder_override is None
+
+    def action_edit_folder(self) -> None:
+        field = self.query_one(FolderInput)
+        field.focus()
+        field.action_select_all()
+
+    @on(FolderInput.Submitted, "#folder-path")
+    def submit_folder(self) -> None:
+        try:
+            self._set_folder(self.query_one(FolderInput).resolve_folder())
+        except (OSError, RuntimeError, ValueError) as error:
+            self.notify(str(error), severity="warning")
+
+    @on(events.DescendantBlur, "#folder-path")
+    def cancel_folder_edit(self) -> None:
+        self._display_folder()
+
+    def _set_folder(self, folder: Path | None) -> None:
+        self._folder_override = folder
+        self._display_folder()
+        self._cancel_system_completion_search()
+        self._invalidate_file_index()
+        if not self.is_headless:
+            self._start_file_index_build(self._search_root())
+        self._update_completions()
+        self.query_one("#prompt-editor").focus()
 
     def _invalidate_file_index(self) -> None:
         self.workers.cancel_group(self, FILE_INDEX_WORKER_GROUP)
@@ -965,7 +1096,7 @@ class GhostwriterApp(App[None]):
             indexer=search.indexer,
         )
 
-    def _start_file_index_build(self, root: Path, *, refresh_completions: bool = False) -> None:
+    def _start_file_index_build(self, root: Path) -> None:
         if self._file_index_building_root == root:
             return
         self._file_index_building_root = root
@@ -977,12 +1108,7 @@ class GhostwriterApp(App[None]):
             if worker.is_cancelled:
                 return
             try:
-                self.call_from_thread(
-                    self._finish_file_index_build,
-                    root,
-                    index,
-                    refresh_completions,
-                )
+                self.call_from_thread(self._finish_file_index_build, root, index)
             except RuntimeError:
                 pass
 
@@ -998,22 +1124,21 @@ class GhostwriterApp(App[None]):
         self,
         root: Path,
         index: FileSearchIndex,
-        refresh_completions: bool,
     ) -> None:
         if self._file_index_building_root == root:
             self._file_index_building_root = None
-        if self._project_root() != root:
+        if self._search_root() != root:
             return
         self._file_index_root = root
         self._file_search_index = index
         self._file_index = index.labels
-        if refresh_completions and self._completion_context("file") is not None:
+        if self._completion_context("file") is not None:
             self._update_file_completions()
 
     def _completion_context(self, kind: CompletionKind) -> CompletionContext | None:
         editor = self.query_one("#prompt-editor", TextArea)
         row, column = editor.cursor_location
-        if row >= editor.document.line_count:
+        if not editor.selection.is_empty or row >= editor.document.line_count:
             return None
         return find_completion_context(
             kind,
@@ -1052,7 +1177,7 @@ class GhostwriterApp(App[None]):
             self._hide_completions()
             return
 
-        root = self._project_root()
+        root = self._search_root()
         search = self.config.file_search
         search_system = search.system_search and can_search_system_files(query)
         project_limit = 8 if search_system else 12
@@ -1064,7 +1189,7 @@ class GhostwriterApp(App[None]):
                 self._file_search_index = index
                 self._file_index = index.labels
             else:
-                self._start_file_index_build(root, refresh_completions=True)
+                self._start_file_index_build(root)
                 project_candidates = find_file_completions(
                     root,
                     query,
@@ -1181,8 +1306,7 @@ class GhostwriterApp(App[None]):
         options = self.query_one("#prompt-completions", OptionList)
         options.clear_options()
         options.add_options(
-            Option(candidate.label, id=str(index))
-            for index, candidate in enumerate(candidates)
+            Option(candidate.label, id=str(index)) for index, candidate in enumerate(candidates)
         )
         options.styles.height = 8
         options.highlighted = 0
@@ -1203,13 +1327,11 @@ class GhostwriterApp(App[None]):
             self._system_completion_cache.pop(next(iter(self._system_completion_cache)))
         self._system_completion_cache[cache_key] = system_candidates
         context = self._completion_context("file")
-        if context is None or context.query != query or self._project_root() != root:
+        if context is None or context.query != query or self._search_root() != root:
             return
         project_paths = {candidate.path for candidate in project_candidates}
         combined = project_candidates + [
-            candidate
-            for candidate in system_candidates
-            if candidate.path not in project_paths
+            candidate for candidate in system_candidates if candidate.path not in project_paths
         ]
         self._show_file_completions(combined[:12])
 
@@ -1258,18 +1380,22 @@ class GhostwriterApp(App[None]):
         )
         self._show_named_completions("slash", candidates, "/", token_suffix=":")
 
-    def _available_skills(self) -> Sequence[Skill]:
-        target = self._selected_target()
-        if target is not None:
-            return target.skills
-        root = self._project_root()
-        if self._local_skills_root != root:
-            self._local_skills_root = root
-            self._local_skills = discover_local_skills(
-                root,
-                include_global=not self.is_headless,
+    def _all_skills(self) -> tuple[Skill, ...]:
+        if self._skill_catalog is None:
+            local = discover_local_skills(
+                self._project_root(),
+                global_dirs=self.config.skill_directories,
             )
-        return self._local_skills
+            by_name = {skill.name: skill for skill in local}
+            target = self._selected_target()
+            if target:
+                for skill in target.skills:
+                    by_name.setdefault(skill.name, skill)
+            self._skill_catalog = tuple(by_name.values())
+        return self._skill_catalog
+
+    def _available_skills(self) -> Sequence[Skill]:
+        return [skill for skill in self._all_skills() if skill.user_invocable]
 
     def _update_skill_completions(self) -> None:
         context = self._completion_context("skill")
@@ -1406,31 +1532,31 @@ class GhostwriterApp(App[None]):
         editor.move_cursor(result.end_location)
         self._hide_completions()
         editor.focus()
-        self._set_status(f"Added Prompt reference {candidate.reference}")
 
-    def _insert_prompt_template(self, template: PromptTemplate) -> None:
+    def _insert_prompt_template(self, template: PromptTemplate | Skill) -> None:
+        reference = template.token if isinstance(template, Skill) else template.reference
         editor = self.query_one("#prompt-editor", TextArea)
         if editor.selection.is_empty:
             row, column = editor.cursor_location
             line = editor.document.get_line(row)
             prefix = "" if column == 0 or line[column - 1].isspace() else " "
             suffix = "" if column < len(line) and line[column].isspace() else " "
-            result = editor.insert(f"{prefix}{template.reference}{suffix}")
+            result = editor.insert(f"{prefix}{reference}{suffix}")
         else:
             result = editor.replace(
-                template.reference,
-                *editor.selection,
+                reference,
+                *sorted(editor.selection),
                 maintain_selection_offset=False,
             )
         editor.move_cursor(result.end_location)
         editor.focus()
-        self._set_status(f"Added Prompt reference {template.reference}")
 
     async def _choose_prompt_template(self) -> None:
         decision = await self.push_screen_wait(
             PromptTemplateScreen(
                 self.prompt_templates,
                 self.config.prompt_templates.directory,
+                skills=self._all_skills(),
                 open_folder=self._open_prompt_template_directory,
             )
         )
@@ -1463,7 +1589,6 @@ class GhostwriterApp(App[None]):
         editor.focus()
         self._capture_text()
         self._persist_draft()
-        self._set_status("Prompt references expanded")
 
     def _apply_split(self, viewport: Size) -> None:
         workspace = self.query_one("#workspace", Horizontal)
@@ -1489,27 +1614,44 @@ class GhostwriterApp(App[None]):
             return None
         return self.targets.get(self.selected_target_id)
 
-    def _serialize_current_draft(self) -> str:
+    def _editing_scope(self) -> Draft:
+        """Never give a partial operation attachments from outside the selection."""
         self._capture_text()
+        editor = self.query_one("#prompt-editor", TextArea)
+        if editor.selection.is_empty:
+            return replace(self.draft, attachments=[replace(a) for a in self.draft.attachments])
+        text = editor.selected_text
+        counts = count_attachment_references(text, self.draft.attachments)
+        return replace(
+            self.draft,
+            text=text,
+            attachments=[replace(item) for item in self.draft.attachments if counts[item.id]],
+        )
+
+    def _serialize_current_draft(self, *, use_selection: bool = False) -> str:
+        if use_selection:
+            draft = self._editing_scope()
+        else:
+            self._capture_text()
+            draft = self.draft
         target = self._selected_target()
         if target is not None:
-            return target.serialize(self.draft)
-        return serialize_draft(self.draft, self._project_root())
+            return target.serialize(draft)
+        return serialize_draft(draft, self._project_root())
 
     def action_copy_prompt(self) -> None:
         try:
-            serialized = self._serialize_current_draft()
+            serialized = self._serialize_current_draft(use_selection=True)
         except (OSError, ValueError) as error:
             self.notify(str(error), severity="error")
             return
         if not serialized.strip():
             self.notify("The draft is empty", severity="warning")
             return
-        copied = copy_to_system_clipboard(serialized)
-        if not copied:
+        if not copy_to_system_clipboard(serialized):
             self.copy_to_clipboard(serialized)
-        self._set_status(f"Copied formatted prompt ({len(serialized)} chars)")
-        self.notify("Copied formatted prompt to clipboard.")
+        self.query_one("#prompt-editor").focus()
+        self.notify("Copied formatted text to clipboard.")
 
     async def _inject(self) -> None:
         if self.edit_path is not None:
@@ -1599,15 +1741,25 @@ class GhostwriterApp(App[None]):
         return self._shared_http_client
 
     async def _rewrite(self, *, skip_config: bool = False) -> None:
-        self._capture_text()
-        if not self.draft.text.strip():
-            self.notify("The draft is empty", severity="warning")
+        editor = self.query_one(PromptTextArea)
+        try:
+            start, end = editor.rewrite_range(self.draft.attachments)
+        except ValueError as error:
+            self.notify(str(error), severity="warning")
+            return
+        scope = self._editing_scope()
+        original = self.draft.text
+        if not scope.text.strip():
+            self.notify("The selected text or draft is empty", severity="warning")
             return
 
         try:
             self._reload_config()
         except (OSError, TypeError, ValueError) as error:
             self.notify(f"Could not reload config: {error}", severity="warning")
+        if editor.text != original:
+            self.notify("Attachment paths changed. Select the text again.", severity="warning")
+            return
         if skip_config:
             options = self.rewrite_defaults
         else:
@@ -1623,7 +1775,7 @@ class GhostwriterApp(App[None]):
         session: RewriteSession | None = None
         try:
             http_client = self._get_shared_http_client(options.api.timeout_seconds)
-            session = RewriteSession(self.draft, options, http_client=http_client)
+            session = RewriteSession(scope, options, http_client=http_client)
 
             def make_stream_status(prefix: str) -> Callable[[str], None] | None:
                 if self.is_headless:
@@ -1645,13 +1797,12 @@ class GhostwriterApp(App[None]):
 
             self._set_status(f"Transforming with {options.api.model}…")
             candidate = await session.transform(
-                self.draft.text,
+                scope.text,
                 on_delta=make_stream_status(f"Streaming from {options.api.model}"),
             )
             while True:
                 decision = await self.push_screen_wait(RewriteReviewScreen(candidate))
                 if decision.action == "reject":
-                    self._set_status("Model result rejected; original draft preserved")
                     return
                 if decision.action == "accept":
                     try:
@@ -1660,13 +1811,20 @@ class GhostwriterApp(App[None]):
                         self.notify(str(error), severity="error")
                         candidate = decision.text
                         continue
-                    editor = self.query_one("#prompt-editor", TextArea)
-                    editor.load_text(decision.text)
-                    self.draft.text = decision.text
-                    self._refresh_attachment_table(decision.text)
+                    if editor.text != original:
+                        self.notify(
+                            "Draft changed during rewrite. No edits applied.", severity="warning"
+                        )
+                        return
+                    result = editor.replace(
+                        decision.text, start, end, maintain_selection_offset=False
+                    )
+                    editor.move_cursor(result.end_location)
+                    editor.focus()
+                    self._capture_text()
+                    self._refresh_attachment_table(self.draft.text)
                     self._persist_draft()
-                    self._set_status("Translated / tidied result accepted")
-                    self.notify("The transformed draft is back in Ghostwriter. It was not sent to a target.")
+                    self.notify("Rewrite applied. Nothing was sent to the target.")
                     return
 
                 self._set_status("Applying revision feedback with conversation history…")
@@ -1679,25 +1837,28 @@ class GhostwriterApp(App[None]):
                 except (RewriteApiError, PlaceholderIntegrityError) as error:
                     self.notify(str(error), severity="error")
                     candidate = decision.text
-        except (OSError, RewriteApiError, PlaceholderIntegrityError, TimeoutError, ValueError) as error:
-            self._set_status("Translation / tidy failed")
+        except (
+            OSError,
+            RewriteApiError,
+            PlaceholderIntegrityError,
+            TimeoutError,
+            ValueError,
+        ) as error:
             self.notify(str(error), severity="error")
         finally:
             if session is not None:
                 await session.close()
             button.disabled = False
+            self._set_status("")
 
     def action_choose_file(self) -> None:
         self._open_file_picker()
 
     def action_refresh_targets(self) -> None:
         self._cancel_system_completion_search()
-        self.prompt_templates = load_prompt_templates(
-            self.config.prompt_templates.directory
-        )
+        self.prompt_templates = load_prompt_templates(self.config.prompt_templates.directory)
         self._invalidate_file_index()
-        self._local_skills_root = None
-        self._local_skills = ()
+        self._skill_catalog = None
         target_select = self.query_one("#target", Select)
         previous = self.selected_target_id
         self.targets = {}
@@ -1708,10 +1869,7 @@ class GhostwriterApp(App[None]):
             except (OSError, ValueError) as error:
                 self.notify(f"Target discovery failed: {error}", severity="warning")
         options = (
-            [
-                (target.summary, selection_id)
-                for selection_id, target in self.targets.items()
-            ]
+            [(target.summary, selection_id) for selection_id, target in self.targets.items()]
             if self.targets
             else [(self.NO_TARGET_LABEL, self.NO_TARGET_ID)]
         )
@@ -1726,27 +1884,34 @@ class GhostwriterApp(App[None]):
             target_select.value = self.NO_TARGET_ID
             target_select.disabled = True
             self.selected_target_id = None
-        count = len(self.targets)
-        self._set_status(f"Found {count} target session{'s' if count != 1 else ''}")
+        if previous != self.selected_target_id:
+            self._folder_override = None
+        self._display_folder()
         self._refresh_attachment_markers()
         if not self.is_headless:
-            self._start_file_index_build(self._project_root(), refresh_completions=False)
+            self._start_file_index_build(self._search_root())
         self._update_completions()
 
-    def action_clear(self) -> None:
-        self._cancel_system_completion_search()
-        self._hide_completions()
+    @on(TextArea.SelectionChanged, "#prompt-editor")
+    def selection_changed(self, event: TextArea.SelectionChanged) -> None:
+        selected = not event.selection.is_empty
+        actions = self.query_one("#actions")
+        if actions.has_class("selecting") != selected:
+            if selected:
+                self._cancel_system_completion_search()
+                self._hide_completions()
+            actions.set_class(selected, "selecting")
+            actions.scroll_home(animate=False)
+
+    def _delete_selection(self) -> None:
         editor = self.query_one("#prompt-editor", TextArea)
-        editor.clear()
-        self.draft.text = ""
-        self.draft.attachments.clear()
-        self._attachment_counts.clear()
-        self.selected_attachment_id = None
-        self._refresh_attachment_table("")
-        self._reset_attachment_preview()
+        if editor.selection.is_empty:
+            return
+        editor.delete(*sorted(editor.selection), maintain_selection_offset=False)
+        self._capture_text()
+        self._reconcile_attachments(self.draft.text)
         self._persist_draft()
         editor.focus()
-        self._set_status("Input cleared; files on disk are unchanged")
 
     @on(DragHandle.Dragged)
     def divider_dragged(self, event: DragHandle.Dragged) -> None:
@@ -1770,17 +1935,8 @@ class GhostwriterApp(App[None]):
     def prompt_changed(self, event: TextArea.Changed) -> None:
         if self.draft.attachments:
             lines = event.text_area.document.lines
-            removed = self._reconcile_attachments_lines(lines)
-            if removed:
-                count = len(removed)
-                self._set_status(
-                    f"Removed {count} unreferenced attachment{'s' if count != 1 else ''}"
-                )
-            else:
+            if not self._reconcile_attachments_lines(lines):
                 self._sync_attachment_counts(lines)
-                self._set_status("Draft modified")
-        else:
-            self._set_status("Draft modified")
         self._update_completions()
 
     @on(OptionList.OptionSelected, "#prompt-completions")
@@ -1792,13 +1948,13 @@ class GhostwriterApp(App[None]):
         if event.value == self.NO_TARGET_ID and self.targets:
             return
         target_id = None if event.value is Select.NULL else str(event.value)
-        self.selected_target_id = target_id if target_id in self.targets else None
-        self._cancel_system_completion_search()
-        self._invalidate_file_index()
+        target_id = target_id if target_id in self.targets else None
+        if target_id == self.selected_target_id:
+            return
+        self.selected_target_id = target_id
+        self._skill_catalog = None
         self._refresh_attachment_markers()
-        if not self.is_headless:
-            self._start_file_index_build(self._project_root(), refresh_completions=False)
-        self._update_completions()
+        self._set_folder(None)
 
     @on(DataTable.RowHighlighted, "#attachments")
     def attachment_highlighted(self, event: DataTable.RowHighlighted) -> None:
@@ -1820,8 +1976,16 @@ class GhostwriterApp(App[None]):
         match event.button.id:
             case "settings-menu":
                 self.action_settings()
-            case "add-attachment":
+            case "browse-files":
                 self._open_file_picker()
+            case "reset-folder":
+                self._set_folder(None)
+            case "help":
+                self.action_help()
+            case "select-all":
+                editor = self.query_one("#prompt-editor", TextArea)
+                editor.focus()
+                editor.select_all()
             case "prompts":
                 self.action_prompts()
             case "inject":
@@ -1830,14 +1994,14 @@ class GhostwriterApp(App[None]):
                 self.action_copy_prompt()
             case "rewrite":
                 self.action_rewrite()
-            case "clear":
-                self.action_clear()
+            case "delete":
+                self._delete_selection()
             case "refresh-targets":
                 self.action_refresh_targets()
             case "insert-attachment":
                 self._insert_selected_attachment()
             case "replace-attachment":
-                self._open_replace_file_picker()
+                self._open_file_picker(replace=True)
             case "remove-attachment":
                 self._remove_selected_attachment()
 
@@ -1993,4 +2157,3 @@ class GhostwriterApp(App[None]):
         self._reset_attachment_preview()
         self._persist_draft()
         editor.focus()
-        self._set_status("Attachment and all of its prompt markers removed")

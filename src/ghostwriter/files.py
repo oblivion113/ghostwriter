@@ -6,7 +6,6 @@ import os
 import shutil
 import stat
 import subprocess
-import sys
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -85,56 +84,6 @@ class IndexedFileEntry:
 
 def looks_like_image(path: Path) -> bool:
     return path.suffix.lower() in IMAGE_SUFFIXES
-
-
-def choose_native_paths(*, multiple: bool = True, title: str = "Attach files") -> list[Path]:
-    if sys.platform == "darwin":
-        if multiple:
-            script = f'''
-set chosenFiles to choose file with prompt "{title}" with multiple selections allowed
-set chosenPaths to {{}}
-repeat with chosenFile in chosenFiles
-    set end of chosenPaths to POSIX path of chosenFile
-end repeat
-set AppleScript's text item delimiters to linefeed
-return chosenPaths as text
-'''
-        else:
-            script = f'''
-set chosenFile to choose file with prompt "{title}"
-return POSIX path of chosenFile
-'''
-        result = subprocess.run(
-            ["osascript", "-e", script],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode:
-            if "-128" in result.stderr or "User canceled" in result.stderr:
-                return []
-            raise OSError(result.stderr.strip() or "The file picker failed")
-        return [Path(line) for line in result.stdout.splitlines() if line]
-
-    try:
-        import tkinter as tk
-        from tkinter import filedialog
-    except ImportError as error:
-        raise OSError("No native file picker is available on this system") from error
-
-    try:
-        root = tk.Tk()
-        root.withdraw()
-        try:
-            if multiple:
-                selected = filedialog.askopenfilenames(title=title)
-                return [Path(path) for path in selected]
-            selected_one = filedialog.askopenfilename(title=title)
-            return [Path(selected_one)] if selected_one else []
-        finally:
-            root.destroy()
-    except tk.TclError as error:
-        raise OSError("The native file picker could not be opened") from error
 
 
 def _resolve_excluded_paths(exclude_paths: Iterable[Path]) -> tuple[Path, ...]:
@@ -737,6 +686,7 @@ class FileSearchIndex:
             fzf_options=fzf_options,
             use_global_options=use_global_options,
             limit=limit,
+            scopes=self._label_lookup if self.entries[-1].scope_priority else None,
         )
         if matched_labels is None or self._label_lookup is None:
             return None
@@ -960,6 +910,7 @@ def _rank_with_fzf_bytes(
     source: bytes,
     allowed: Iterable[str],
     *,
+    scopes: dict[str, IndexedFileEntry] | None = None,
     fzf_options: Sequence[str],
     use_global_options: bool,
     limit: int,
@@ -1000,6 +951,7 @@ def _rank_with_fzf_bytes(
 
     allowed_set = allowed if isinstance(allowed, (frozenset, set, dict)) else frozenset(allowed)
     matches: list[str] = []
+    secondary: dict[int, list[str]] = {}
     start = 0
     while len(matches) < limit:
         end = result.stdout.find(b"\0", start)
@@ -1010,8 +962,18 @@ def _rank_with_fzf_bytes(
         if not raw_match:
             continue
         relative = os.fsdecode(raw_match)
-        if relative in allowed_set:
+        if relative not in allowed_set:
+            continue
+        if scopes and (priority := scopes[relative].scope_priority):
+            bucket = secondary.setdefault(priority, [])
+            if len(bucket) < limit:
+                bucket.append(relative)
+        else:
             matches.append(relative)
+    for priority in sorted(secondary):
+        matches.extend(secondary[priority][:limit - len(matches)])
+        if len(matches) == limit:
+            break
     return matches
 
 

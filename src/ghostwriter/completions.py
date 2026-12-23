@@ -32,7 +32,7 @@ class SlashCompletion:
 
 
 SLASH_COMPLETIONS = (
-    SlashCompletion("skill", "Browse Skills available in the selected session"),
+    SlashCompletion("skill", "Browse project, global, and session Skills"),
     SlashCompletion("prompt", "Browse Prompt templates"),
 )
 

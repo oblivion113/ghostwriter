@@ -9,7 +9,7 @@ Ghostwriter separates composing and rewriting from delivery, and **never auto-su
 ## What makes it faster to write prompts
 
 - **Real text editing for long dictation:** Mouse drag-selection, bulk deletion, CJK-aware soft wrapping, and untruncated literal paste.
-- **Reusable attachments with bulk controls:** Attach files, folders, or images via `@` autocomplete or `Ctrl+O` (**Attach**). Reference the same file as many times as needed in prose (with live reference counts in the side pane), **Insert** another reference at the cursor, **Replace** every occurrence across the prompt with another file in one step, or **Remove** all occurrences at once. Source files on disk are never copied or deleted.
+- **Reusable attachments with bulk controls:** Insert files, folders, or images via `@` autocomplete or the **Files → Tree** picker (`Ctrl+O`). Reference the same file as many times as needed in prose (with live reference counts in the side pane), **Insert** another reference at the cursor, **Replace** every occurrence across the prompt with another file in one step, or **Remove** all occurrences at once. Source files on disk are never copied or deleted.
 - **Fast, scoped `@` file search:** Indexes your project in the background using `fd` or `rg --files` (with a fast `os.scandir` fallback) and ranks matches in memory in milliseconds. Configure `searchRoots`, `priorityDirectories`, `skipDirectories`, `excludePatterns`, `excludePaths`, `maxDepth`, and `systemSearch` so virtualenvs, caches, and unrelated folders stay out of your results.
 - **Slash commands anywhere:** Insert `/prompt:<name>` templates and `/skill:<name>` invocations mid-sentence or stacked at the top of a prompt. Press `F3` to expand `/prompt:` references in place.
 - **Fast streaming translation and dictation cleanup:** Press `F4` (or `F8` to run immediately with your last settings) to translate, tidy dictated speech, or both over a pooled Chat Completions connection with live streaming progress. Registered attachment markers are protected with opaque placeholders before anything leaves your machine, and results are always reviewed before replacing your draft.
@@ -43,15 +43,23 @@ uv tool install --force --editable .
 ghostwriter
 ```
 
-## Copy (Works with everything)
+## Files
 
-Press **`F5`** or click **Copy** to copy the formatted prompt to your system clipboard. Copy is tool-agnostic and works with any coding CLI, desktop app, or web interface (Antigravity 2.0, Antigravity IDE, Claude Code, Codex, and others).
+**Files** starts in the target session's working directory, or the directory where Ghostwriter started if there is no target. Edit the path (`Ctrl+G`), cycle through matching folders with `Tab`, and press `Enter` to apply. Relative paths start at the displayed folder. `Esc` cancels. **↺** restores the target directory. Switching sessions resets the folder; refreshing the same session keeps it.
+
+**Tree** (`Ctrl+O`) opens there. Use the arrows or `hjkl` to move, expand, and collapse. `Backspace` moves the tree root up. **Use folder** (`Ctrl+G`) makes the highlighted directory the first place `@` looks. To insert several files, mark each with `Space` or click its filename, then press `Ctrl+Enter`. Without marks, **Insert** uses the highlighted file or directory. **Replace** uses the same tree in single-selection mode.
+
+## Select, copy, rewrite, and delete
+
+Drag over text, select a line (`F6`), select a paragraph (`F9`, delimited by blank lines), or choose **All** (`Ctrl+A` or `F7`). The toolbar shows **Copy**, **Rewrite**, and **Delete** for the selection. **All → Delete** clears the draft and its references, never the files. Inject and Return always deliver the entire draft.
+
+**Copy** (`F5`) formats references for the target. With no selection, `F5`, `F4`, and `F8` use the entire draft. **Ctrl+C** and **Cmd+C** (when forwarded by the terminal) copy the selected editor text verbatim, without path conversion. A terminal that intercepts Cmd+C controls its own clipboard.
 
 Copied text preserves:
 
 - Line breaks, blank lines, and indentation.
 - Resolved `@path` file and folder references (relative to the project root, with `@"path with spaces"` quoting where needed).
-- `/skill:<name>` tokens (with local skill completion from `.agents/skills/` and `~/.gemini/config/skills/` when no live Pi session is connected) and any expanded `/prompt:` templates.
+- Skill invocations in the target's syntax and any expanded `/prompt:` templates.
 
 ## Specific integrations
 
@@ -104,6 +112,10 @@ Then reload your shell (`source ~/.zshrc`) and start a new `agy` session (an alr
 
 Press **`F2`** or click **Settings** on the right side of the Prompt toolbar. Settings opens over the editor and resizes with the terminal pane. Use **Back** or **Esc** from a settings page to return to the menu without losing your place. **Close** or **Esc** at the menu returns to the prompt.
 
+**Skills & Prompts** (`Ctrl+B`) opens on Skills. Use `↑` / `↓` to move across both lists or `←` / `→` to jump between sections. Hover to preview the source and frontmatter in **Details**. Clicking a row selects it without changing the draft. Press `Enter` or click **Insert** to insert the selected reference.
+
+Use **Settings → Customize folders** to change the Markdown prompt folder or edit the ordered list of global skill folders. This does not install skills in a harness. See [Configuration](docs/configuration.md) for discovery rules.
+
 ### Rewrite API
 
 Use **Settings → Configure rewrite API** to enter a base URL, model, and API key. The default is DeepSeek with thinking disabled; other Chat Completions-compatible endpoints can be configured here. The key is masked in the form and stored locally with `0600` permissions. To keep keys out of config files, leave the key blank and set:
@@ -116,10 +128,10 @@ Ghostwriter does not read `DEEPSEEK_API_KEY` or other tools' credentials.
 
 ### Scoped and prioritized file search
 
-Open **Settings → Open config** (`config.json`) to tailor search scope and ranking, then choose **Refresh** (`Ctrl+R`):
+Open **Settings → Open config** (`settings.js`) to tailor search scope and ranking, then choose **Settings → Refresh**. For example:
 
-```json
-{
+```js
+export default {
   "fileSearch": {
     "searchRoots": ["~/code/shared", "~/Documents/notes"],
     "priorityDirectories": ["src", "docs"],
@@ -130,18 +142,21 @@ Open **Settings → Open config** (`config.json`) to tailor search scope and ran
     "indexer": "auto",
     "systemSearch": false
   }
-}
+};
 ```
 
-Current project files rank first, followed by `searchRoots` in the order listed, with `priorityDirectories` boosted within each scope. Set `"systemSearch": false` to skip OS-wide Spotlight/`locate` lookups entirely, or restrict them with `systemSearchRoots`. See [Configuration](docs/configuration.md) for all options.
+Matches in the **Files** folder rank first, followed by `searchRoots` in the order listed, with `priorityDirectories` boosted within each scope. Set `"systemSearch": false` to skip OS-wide Spotlight/`locate` lookups entirely, or restrict them with `systemSearchRoots`. See [Configuration](docs/configuration.md) for all options.
 
 ## Shortcuts
 
 | Key | Action |
 | --- | --- |
 | `Ctrl+Enter` | Inject into Pi, **Return** in `--edit` mode, or run/accept inside dialogs |
-| `F5` | Copy formatted prompt to clipboard |
-| `Ctrl+O` | Attach files |
+| `F1` | Open Help and keyboard shortcuts |
+| `F5` | Copy formatted selection or draft |
+| `F6` / `F9` / `F7` | Select line / paragraph / all |
+| `Ctrl+O` / `Ctrl+G` | Open file tree / edit Files folder |
+| `Ctrl+B` | Open Skills & Prompts |
 | `Ctrl+R` | Refresh targets, skills, templates, and file index |
 | `F2` or `Ctrl+P` | Open Settings |
 | `F3` | Expand `/prompt:` references |
@@ -170,6 +185,6 @@ API tests use mocked HTTP; no real key is required. For Python-only checks, run 
 
 ## For Agents
 
-Start with [the repository map](docs/agent-reference.md) and [architecture](docs/architecture.md). Read [the Pi bridge reference](docs/pi-bridge.md) before changing its protocol. Keep API rewriting separate from target delivery and preserve explicit review before submission.
+Agents can edit `settings.js` directly for user-requested configuration changes. See [AGENTS.md](AGENTS.md) for the file format and location. Start with [the repository map](docs/agent-reference.md) and [architecture](docs/architecture.md). Read [the Pi bridge reference](docs/pi-bridge.md) before changing its protocol. Keep API rewriting separate from target delivery and preserve explicit review before submission.
 
 [MIT License](LICENSE).

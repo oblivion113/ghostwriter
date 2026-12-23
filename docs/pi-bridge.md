@@ -104,7 +104,7 @@ Registry files are local discovery records, not a remote API. A representative r
 }
 ```
 
-`startedAt` remains stable for sorting. `updatedAt` changes when session metadata is rewritten. `skills` is an additive, backward-compatible field; an older registry without it exposes an empty completion list. Writes use a temporary file followed by atomic rename.
+`startedAt` remains stable for sorting. `updatedAt` changes when session metadata is rewritten. `skills` is an additive, backward-compatible field; an older registry without it contributes no session commands. Ghostwriter also discovers local project skills and user-configured global skill folders independently. Writes use a temporary file followed by atomic rename.
 
 The extension derives `skills` from `pi.getCommands()` rather than scanning skill directories. This mirrors Pi's effective resource loading, project trust, settings, package resources, collision handling, and command descriptions. A deferred rewrite after `resources_discover` also captures skills contributed by extensions. Only names and descriptions cross the local registry boundary; `SKILL.md` contents and paths do not.
 
@@ -186,7 +186,7 @@ Pi's extension lifecycle does not provide a safe native-expansion service for th
 
 ## Skill invocation text
 
-Ghostwriter inserts `/skill:<name>` directly into the draft and sends it unchanged. Skills do not have attachment-style metadata, checkboxes, or previews. When an invocation begins Pi's submitted input and skill commands are enabled, Pi performs its normal command expansion. An invocation embedded later in prose remains literal text, which still gives the Agent an explicit skill name to match against its available-skill instructions.
+Ghostwriter inserts `/skill:<name>` directly into the draft and sends it unchanged. The Skills & Prompts library can preview local frontmatter, but Ghostwriter sends only the invocation text. When an invocation begins Pi's submitted input and skill commands are enabled, Pi performs its normal command expansion. An invocation embedded later in prose remains literal text, which still gives the Agent an explicit skill name to match against its available-skill instructions.
 
 ## Attachment serialization
 

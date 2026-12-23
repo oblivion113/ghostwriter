@@ -12,6 +12,11 @@ from .model import Draft
 class Skill:
     name: str
     description: str = ""
+    scope: str = "Session"
+    path: Path | None = None
+    frontmatter: str = ""
+    user_invocable: bool = True
+    model_invocable: bool = True
 
     @property
     def token(self) -> str:

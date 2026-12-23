@@ -16,6 +16,7 @@ class PromptTemplate:
     description: str
     content: str
     path: Path
+    frontmatter: str = ""
 
     @property
     def reference(self) -> str:
@@ -71,7 +72,7 @@ def _load_prompt_template(path: Path) -> PromptTemplate | None:
         raw_content = path.read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         return None
-    frontmatter, body = _parse_frontmatter(raw_content)
+    frontmatter, header, body = _parse_frontmatter(raw_content)
     name = frontmatter.get("name", "")
     description = frontmatter.get("description", "")
     if not _VALID_NAME_PATTERN.fullmatch(name):
@@ -81,23 +82,25 @@ def _load_prompt_template(path: Path) -> PromptTemplate | None:
         description=description,
         content=body,
         path=path,
+        frontmatter=header,
     )
 
 
-def _parse_frontmatter(content: str) -> tuple[dict[str, str], str]:
+def _parse_frontmatter(content: str) -> tuple[dict[str, str], str, str]:
     normalized = content.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     if not normalized.startswith("---\n"):
-        return {}, normalized
+        return {}, "", normalized
     end_index = normalized.find("\n---", 4)
     if end_index < 0:
-        return {}, normalized
+        return {}, "", normalized
 
+    header = normalized[4:end_index]
     values: dict[str, str] = {}
-    for line in normalized[4:end_index].splitlines():
+    for line in header.splitlines():
         key, separator, raw_value = line.partition(":")
         if separator and key.strip() in {"name", "description"}:
             values[key.strip()] = _parse_scalar(raw_value.strip())
-    return values, normalized[end_index + 4 :].strip()
+    return values, header, normalized[end_index + 4 :].strip()
 
 
 def _parse_scalar(value: str) -> str:

@@ -11,12 +11,22 @@ Screen {
 #editor-pane {
     width: 3fr;
     min-width: 56;
-    min-height: 12;
+    min-height: 9;
+}
+
+#prompt-header, #folder-row {
+    height: 1;
+}
+
+#progress {
+    width: 1fr;
+    text-align: right;
+    color: #9199a6;
 }
 
 #prompt-region {
-    height: 80%;
-    min-height: 8;
+    height: 1fr;
+    min-height: 3;
 }
 
 #width-handle,
@@ -89,16 +99,73 @@ PromptTextArea .prompt-template {
     background: #14181e;
 }
 
+.short #prompt-completions {
+    overlay: screen;
+    constrain: none inside;
+    max-height: 8;
+    margin-top: 0;
+}
+
 #actions {
     height: 1;
     margin-top: 1;
     scrollbar-size-horizontal: 0;
 }
 
-#settings-menu {
+#utility-actions {
     dock: right;
+    width: auto;
+    height: 1;
+}
+
+#inject {
     margin-right: 0;
-    margin-left: 1;
+}
+
+.selection-action, #actions.selecting #select-all,
+.narrow #actions.selecting #prompts {
+    display: none;
+}
+
+#actions.selecting .selection-action {
+    display: block;
+}
+
+#files-panel {
+    margin-top: 1;
+    height: auto;
+}
+
+.narrow #actions .tool-button {
+    min-width: 0;
+}
+
+.narrow #actions.selecting #help {
+    display: none;
+}
+
+#folder-name {
+    margin-bottom: 1;
+}
+
+#folder-path {
+    width: 1fr;
+    margin-right: 1;
+    background: #1d242d;
+    color: #c5cedb;
+}
+
+#folder-path:focus {
+    background: #303b49;
+    color: #ffffff;
+}
+
+.short #actions, .short #files-panel {
+    margin-top: 0;
+}
+
+.short #folder-name {
+    margin-bottom: 0;
 }
 
 .tool-button {
@@ -121,9 +188,9 @@ PromptTextArea .prompt-template {
 }
 
 .primary-action {
-    background: $primary-darken-1;
-    color: $button-color-foreground;
-    text-style: bold;
+    background: #94d6b2;
+    color: #101b18;
+    text-style: none;
 }
 
 .icon-button {
@@ -194,18 +261,22 @@ PromptTextArea .prompt-template {
     background: #14181e;
 }
 
-#status {
-    height: 1;
-    background: #171b21;
-    color: #9199a6;
-    padding: 0 1;
+#file-tree, #skill-paths {
+    height: 1fr;
+    border: round #343b46;
+    background: #101318;
 }
 
-Footer {
-    background: #171b21;
+.tree-hint {
+    color: #a4afbc;
+    height: auto;
+    margin-top: 1;
 }
 
-PromptTemplateScreen,
+#prompts-path {
+    margin-bottom: 1;
+}
+
 RewriteConfigScreen,
 RewriteReviewScreen,
 SettingsPopup {
@@ -285,7 +356,6 @@ SettingsPopup.ghostwriter-suspended .settings-dialog {
     padding: 0 1;
 }
 
-#prompt-template-dialog,
 #rewrite-config-dialog,
 #rewrite-review-dialog {
     width: 88;
@@ -295,29 +365,71 @@ SettingsPopup.ghostwriter-suspended .settings-dialog {
     padding: 1 2;
 }
 
-#prompt-template-dialog {
-    width: 76;
-    max-width: 94%;
-    height: 82%;
-}
-
-#prompt-template-list {
+#prompt-template-list, #skill-list {
     height: 1fr;
-    min-height: 6;
-    border: round #343b46;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
     background: #101318;
+    scrollbar-size-vertical: 1;
 }
 
-#prompt-template-empty {
-    height: 1fr;
-    min-height: 6;
-    content-align: center middle;
-    border: round #343b46;
+PromptTemplateScreen.library-short .settings-dialog {
+    height: 94%;
+    padding: 0 1;
+}
+
+PromptTemplateScreen.library-short .settings-dialog-header,
+PromptTemplateScreen.library-short .dialog-actions {
+    margin: 0;
+}
+
+PromptTemplateScreen.both-sections #prompt-template-list {
+    height: auto;
+    max-height: 26%;
+}
+
+LibraryList > .option-list--option {
+    padding: 0 1;
+}
+
+LibraryList:focus > .option-list--option-highlighted,
+LibraryList > .option-list--option-highlighted {
+    color: #ffffff;
+    background: #294756;
+    text-style: none;
+}
+
+LibraryList > .option-list--option-hover {
+    background: #222d38;
+}
+
+#prompts-title { color: #ebc880; }
+#skills-title { color: #91d7ae; }
+
+#prompt-template-empty, #skill-empty {
+    height: auto;
     color: #9199a6;
 }
 
-#prompt-template-dialog .prompt-template-actions {
-    margin: 1 0 0 0;
+#metadata-scroll {
+    height: 24%;
+    min-height: 4;
+    max-height: 11;
+    border-top: solid #57788c;
+    border-title-color: #b4d7e6;
+    border-title-style: bold;
+    background: #19212b;
+    padding: 0 1;
+    scrollbar-size-vertical: 1;
+}
+
+#library-metadata {
+    height: auto;
+}
+
+SettingsPopup .dialog-actions {
+    margin-bottom: 0;
+    scrollbar-size-horizontal: 0;
 }
 
 #rewrite-config-dialog {

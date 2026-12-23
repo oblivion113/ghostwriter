@@ -24,6 +24,7 @@ Composition, rewriting, and delivery are separate. Pi live injection is implemen
 | `rewrite/api.py` | `RewriteClient` protocol, streaming SSE Chat Completions, pooled HTTP client |
 | `rewrite/service.py` | Transformation requirements and longest-first attachment protection |
 | `rewrite/screens.py`, `rewrite/settings.py` | Review and API configuration |
+| `file_screens.py` | Folder input and lazy multi-select directory tree |
 | `files.py`, `system_search.py` | Previews, multi-root `fd`/`rg`/Python indexing, in-memory fuzzy ranking |
 | `completions.py`, `prompt_templates.py`, `prompt_screens.py` | Completion grammar and reusable prompts |
 | `wrapping.py` | Single-pass CJK-aware soft wrapping |
@@ -39,7 +40,8 @@ Rewrite providers are unrelated to target providers. Compatible APIs use the sam
 - Rewrite history is memory-only and scoped to one workflow. Only complete API turns are retained. Registered attachment markers are protected before transmission.
 - File-picker and system-index work run in threads; HTTP and socket I/O use async workers. System search is debounced and bounded.
 - Pasting always inserts literal text with no character-count cutoff; attachments are added explicitly through `@` completion or the file picker.
-- Clear removes editor text, attachment references, and preview state, not source files.
+- Files changes only the search root. Project skills and path serialization follow the target's working directory.
+- Copy and rewrite operate on the selection and its references, falling back to the whole draft. All → Delete clears editor text, references, and preview state, not source files.
 - Injection replaces unsent input and never submits. Pi protocol bounds remain separate from editor and API limits.
 
 ## Terms

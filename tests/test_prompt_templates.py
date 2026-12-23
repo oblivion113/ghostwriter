@@ -21,6 +21,7 @@ def test_loads_named_frontmatter_and_preserves_body_line_breaks(tmp_path: Path) 
             description="Review staged changes",
             content="Review this literally: $1.\n\n- Bugs\n- Security",
             path=template_path,
+            frontmatter="name: review\ndescription: Review staged changes",
         )
     ]
 

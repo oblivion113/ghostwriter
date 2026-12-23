@@ -42,7 +42,7 @@ class SettingsPopup[Result](ModalScreen[Result]):
                     classes="tool-button settings-dismiss",
                     compact=True,
                     flat=True,
-                    tooltip="Return to Settings (Esc)" if self.back else "Close Settings (Esc)",
+                    tooltip="Return to Settings (Esc)" if self.back else "Close (Esc)",
                 )
             yield from self.compose_body()
 
@@ -117,12 +117,12 @@ class KeymapScreen(SettingsPopup[None]):
     AUTO_FOCUS = "#keymap-scroll"
 
     def __init__(self, source: Screen) -> None:
-        super().__init__("Keymap")
-        self.source = source
+        super().__init__("Help · Keyboard shortcuts", back=False)
+        self.bindings_snapshot = tuple(source.active_bindings.values())
 
     def compose_body(self) -> ComposeResult:
         grouped: dict[tuple[object, str, str], list[str]] = {}
-        for namespace, binding, enabled, _ in self.source.active_bindings.values():
+        for namespace, binding, enabled, _ in self.bindings_snapshot:
             if enabled and binding.description and not binding.system:
                 keys = grouped.setdefault((namespace, binding.action, binding.description), [])
                 keys.append(self.app.get_key_display(binding))
@@ -130,6 +130,12 @@ class KeymapScreen(SettingsPopup[None]):
         table = Table.grid(padding=(0, 2))
         table.add_column(style="bold", overflow="fold")
         table.add_column(ratio=1, overflow="fold")
+        table.add_row(Text("@  /"), Text("Find files, prompts, or skills · Tab accepts a match"))
+        table.add_row(Text("↑ ↓  /  ← →"), Text("Skills & Prompts: browse / switch sections · Enter inserts"))
+        table.add_row(Text("Space"), Text("File tree: mark files or folders · Ctrl+Enter inserts"))
+        table.add_row(Text("Ctrl+G"), Text("File tree: use highlighted folder for @ search"))
+        table.add_row(Text("F4  F5  F8"), Text("Use selected text, or the full draft without a selection"))
+        table.add_row(Text("Ctrl+C  Cmd+C"), Text("Copy selected text verbatim if forwarded by the terminal"))
         rows = sorted(grouped.items(), key=lambda row: row[0][0] is not self.app)
         for (_, _, description), keys in rows:
             table.add_row(Text("  ".join(dict.fromkeys(keys))), Text(description))

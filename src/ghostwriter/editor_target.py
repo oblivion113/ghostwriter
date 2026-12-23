@@ -6,15 +6,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .integrations import default_skill_directories
 from .model import Draft, serialize_draft
 from .targets import Skill
 
 _ANTIGRAVITY_SKILL_TOKEN = re.compile(r"(?<!\S)/skill:([a-z0-9][a-z0-9-]*)(?=$|\s)")
 _VALID_SKILL_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-_SKILL_DIR_NAMES = (".agents", ".agent")
+_SKILL_DIR_NAMES = (".pi", ".agents", ".agent")
 
 
-def _parse_skill_frontmatter(path: Path) -> Skill | None:
+def _parse_skill_frontmatter(path: Path, scope: str) -> Skill | None:
     """Read only YAML frontmatter from SKILL.md to avoid loading full skill bodies."""
     try:
         with path.open("r", encoding="utf-8") as handle:
@@ -49,7 +50,13 @@ def _parse_skill_frontmatter(path: Path) -> Skill | None:
         if not separator:
             continue
         field = key.strip()
-        if field not in {"name", "description", "disable-slash-command"}:
+        if field not in {
+            "name",
+            "description",
+            "disable-slash-command",
+            "user-invocable",
+            "disable-model-invocation",
+        }:
             continue
         raw = raw_value.strip()
         if raw in {">", ">-", "|", "|-"}:
@@ -61,14 +68,21 @@ def _parse_skill_frontmatter(path: Path) -> Skill | None:
             values[field] = raw
     flush_multiline()
 
-    if values.get("disable-slash-command", "").lower() == "true":
-        return None
     name = values.get("name", "").strip()
     if not name:
         name = path.parent.name.strip()
     if not _VALID_SKILL_NAME.fullmatch(name):
         return None
-    return Skill(name=name, description=values.get("description", "").strip())
+    return Skill(
+        name=name,
+        description=values.get("description", "").strip(),
+        scope=scope,
+        path=path,
+        frontmatter=normalized[4:end_index],
+        user_invocable=values.get("disable-slash-command", "").lower() != "true"
+        and values.get("user-invocable", "").lower() != "false",
+        model_invocable=values.get("disable-model-invocation", "").lower() != "true",
+    )
 
 
 def _walk_up_to_repo_root(start: Path) -> list[Path]:
@@ -77,7 +91,10 @@ def _walk_up_to_repo_root(start: Path) -> list[Path]:
         current = start.expanduser().resolve()
     except OSError:
         return []
+    home = Path.home()
     while True:
+        if current == home and current != start:
+            break
         directories.append(current)
         try:
             has_git = (current / ".git").exists()
@@ -89,38 +106,39 @@ def _walk_up_to_repo_root(start: Path) -> list[Path]:
     return directories
 
 
-def _scan_skills_root(skills_dir: Path, seen: set[str], out: list[Skill]) -> None:
-    try:
-        children = sorted(skills_dir.iterdir(), key=lambda p: p.name)
-    except OSError:
-        return
-    for child in children:
-        skill_file = child / "SKILL.md"
-        try:
-            if not child.is_dir() or not skill_file.is_file():
-                continue
-        except OSError:
-            continue
-        skill = _parse_skill_frontmatter(skill_file)
-        if skill is not None and skill.name not in seen:
-            seen.add(skill.name)
-            out.append(skill)
-
-
 def discover_local_skills(
     project_root: Path,
     *,
-    include_global: bool = True,
+    global_dirs: tuple[Path, ...] = (),
 ) -> tuple[Skill, ...]:
-    """Discover local Antigravity/agent skills from workspace and user config directories."""
-    seen: set[str] = set()
-    skills: list[Skill] = []
-    for ancestor in _walk_up_to_repo_root(project_root):
-        for folder_name in _SKILL_DIR_NAMES:
-            _scan_skills_root(ancestor / folder_name / "skills", seen, skills)
-    if include_global:
-        _scan_skills_root(Path.home() / ".gemini" / "config" / "skills", seen, skills)
-    return tuple(skills)
+    """Prefer the closest project definition, then the configured global order."""
+    roots = [
+        (ancestor / name / "skills", "Project")
+        for ancestor in _walk_up_to_repo_root(project_root)
+        for name in _SKILL_DIR_NAMES
+    ]
+    roots.extend((path, "Global") for path in global_dirs)
+    skills: dict[str, Skill] = {}
+    seen: set[Path] = set()
+    for root, scope in roots:
+        try:
+            children = [root] if (root / "SKILL.md").is_file() else sorted(root.iterdir())
+        except OSError:
+            continue
+        for child in children:
+            try:
+                candidate = child / "SKILL.md"
+                if not candidate.is_file():
+                    continue
+                path = candidate.resolve(strict=True)
+                if path in seen:
+                    continue
+            except (OSError, RuntimeError):
+                continue
+            seen.add(path)
+            if skill := _parse_skill_frontmatter(path, scope):
+                skills.setdefault(skill.name, skill)
+    return tuple(skills.values())
 
 
 def detect_editor_caller(edit_path: Path, explicit_caller: str | None = None) -> str:
@@ -164,7 +182,11 @@ class EditorTarget:
     def summary(self) -> str:
         project = self.cwd.name or str(self.cwd)
         directory = _format_directory(self.cwd)
-        mode_tag = f"{self.integration_name} ($EDITOR)" if self.integration_name != "External Editor" else "External Editor"
+        mode_tag = (
+            f"{self.integration_name} ($EDITOR)"
+            if self.integration_name != "External Editor"
+            else "External Editor"
+        )
         return f"{mode_tag} · {project} · {directory}"
 
     def serialize(self, draft: Draft) -> str:
@@ -202,13 +224,13 @@ class EditorTargetProvider:
     def discover_targets(self) -> list[EditorTarget]:
         skills = discover_local_skills(
             self.cwd,
-            include_global=self.include_global_skills,
+            global_dirs=default_skill_directories() if self.include_global_skills else (),
         )
         return [
             EditorTarget(
                 edit_path=self.edit_path,
                 cwd=self.cwd,
                 integration_name=self.integration_name,
-                skills=skills,
+                skills=tuple(skill for skill in skills if skill.user_invocable),
             )
         ]

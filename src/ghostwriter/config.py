@@ -7,6 +7,7 @@ import shutil
 import string
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from .files import (
     MAX_INDEXED_FILES,
     FileIndexer,
 )
+from .integrations import default_skill_directories
 from .model import PathDisplay
 
 CONFIG_VERSION = 1
@@ -103,7 +105,9 @@ class RewriteApiConfig:
             or url.fragment
             or any(char.isspace() for char in strings["baseUrl"])
         ):
-            raise ValueError("rewrite.api.baseUrl must be an HTTP(S) URL without credentials or query")
+            raise ValueError(
+                "rewrite.api.baseUrl must be an HTTP(S) URL without credentials or query"
+            )
         if url.scheme == "http" and url.hostname not in {"localhost", "127.0.0.1", "::1"}:
             raise ValueError("rewrite.api.baseUrl requires HTTPS except for localhost")
         if not strings["model"]:
@@ -311,7 +315,9 @@ class FileSearchConfig:
             max_indexed_files=max_indexed_files,
             indexer=indexer,
             system_search=system_search,
-            system_search_roots=tuple(Path(item.strip()).expanduser() for item in system_roots_data),
+            system_search_roots=tuple(
+                Path(item.strip()).expanduser() for item in system_roots_data
+            ),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -374,6 +380,7 @@ class GhostwriterConfig:
     version: int = CONFIG_VERSION
     ui: UIConfig = field(default_factory=UIConfig)
     prompt_templates: PromptTemplateConfig = field(default_factory=PromptTemplateConfig)
+    skill_directories: tuple[Path, ...] = field(default_factory=lambda: default_skill_directories())
     file_search: FileSearchConfig = field(default_factory=FileSearchConfig)
     rewrite: RewriteConfig = field(default_factory=RewriteConfig)
 
@@ -384,12 +391,18 @@ class GhostwriterConfig:
         version = data.get("version", CONFIG_VERSION)
         if version != CONFIG_VERSION:
             raise ValueError(f"Unsupported Ghostwriter config version: {version!r}")
+        directories = data.get("skillDirectories", [str(p) for p in default_skill_directories()])
+        if not isinstance(directories, list) or not all(
+            isinstance(p, str) and p.strip() and "\0" not in p for p in directories
+        ):
+            raise TypeError("skillDirectories must be an array of paths")
         return cls(
             version=CONFIG_VERSION,
-            ui=UIConfig.from_dict(data.get("ui", {})),
-            prompt_templates=PromptTemplateConfig.from_dict(
-                data.get("promptTemplates", {})
+            skill_directories=tuple(
+                dict.fromkeys(Path(p.strip()).expanduser() for p in directories)
             ),
+            ui=UIConfig.from_dict(data.get("ui", {})),
+            prompt_templates=PromptTemplateConfig.from_dict(data.get("promptTemplates", {})),
             file_search=FileSearchConfig.from_dict(data.get("fileSearch", {})),
             rewrite=RewriteConfig.from_dict(data.get("rewrite", {})),
         )
@@ -399,6 +412,7 @@ class GhostwriterConfig:
             "version": self.version,
             "ui": self.ui.to_dict(),
             "promptTemplates": self.prompt_templates.to_dict(),
+            "skillDirectories": [str(path) for path in self.skill_directories],
             "fileSearch": self.file_search.to_dict(),
             "rewrite": self.rewrite.to_dict(),
         }
@@ -451,25 +465,67 @@ def open_config_file(path: Path) -> None:
 
 class ConfigStore:
     def __init__(self, path: Path | None = None) -> None:
-        self.path = path or user_config_path("ghostwriter") / "config.json"
+        self.path = path or user_config_path("ghostwriter") / "settings.js"
         self.recovered_path: Path | None = None
 
     def reload(self) -> GhostwriterConfig:
         """Read current settings without replacing an invalid file."""
-        return GhostwriterConfig.from_dict(json.loads(self.path.read_text(encoding="utf-8")))
+        return self._validate(self._read())
+
+    @staticmethod
+    def _validate(data: dict[str, Any]) -> GhostwriterConfig:
+        try:
+            return GhostwriterConfig.from_dict(data)
+        except RuntimeError as error:
+            raise ValueError(f"Invalid settings path: {error}") from error
+
+    def _read(self) -> dict[str, Any]:
+        source = self.path.read_text(encoding="utf-8").strip()
+        if self.path.suffix == ".js":
+            if not source.startswith("export default "):
+                raise ValueError("Expected export default followed by a JSON object")
+            source = source.removeprefix("export default ").removesuffix(";")
+        data = json.loads(source)
+        if not isinstance(data, dict):
+            raise TypeError("Config root must be an object")
+        return data
+
+    def update(self, changes: dict[str, Any]) -> GhostwriterConfig:
+        """Merge only edited fields into the latest settings, including unknown keys."""
+        data = self._read()
+        for dotted_key, value in changes.items():
+            *section, key = dotted_key.split(".")
+            obj = data
+            for part in section:
+                obj = obj.setdefault(part, {})
+                if not isinstance(obj, dict):
+                    raise TypeError(f"{part} must be an object")
+            obj[key] = value
+        config = self._validate(data)
+        if changes:
+            self._write(data)
+        return config
 
     def load(self) -> GhostwriterConfig:
         self.recovered_path = None
         default_prompts = self.path.parent / "prompts"
+        legacy = self.path.with_name("config.json")
+        if self.path.suffix == ".js" and not self.path.exists() and legacy.is_file():
+            try:
+                old = ConfigStore(legacy)._read()
+            except (TypeError, ValueError):
+                self.recovered_path = legacy
+            else:
+                self._write(old)
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            needs_prompt_config = isinstance(data, dict) and "promptTemplates" not in data
+            data = self._read()
+            needs_prompt_config = "promptTemplates" not in data
             if needs_prompt_config:
                 data = {
                     **data,
                     "promptTemplates": {"directory": str(default_prompts)},
                 }
-            config = GhostwriterConfig.from_dict(data)
+            config = self._validate(data)
             rewrite_data = data.get("rewrite", {})
             needs_api_config = (
                 "api" not in rewrite_data
@@ -479,12 +535,20 @@ class ConfigStore:
             if needs_api_config and any(
                 key in rewrite_data for key in ("agents", "keepRpcWarm", "defaultAgent")
             ):
-                backup = self.path.with_suffix(".pre-api.json")
+                backup = self.path.with_suffix(f".pre-api{self.path.suffix}")
                 if not backup.exists():
                     shutil.copyfile(self.path, backup)
                     os.chmod(backup, 0o600)
-            if needs_prompt_config or needs_api_config:
-                self.save(config)
+            if needs_prompt_config or needs_api_config or "skillDirectories" not in data:
+                data.setdefault("skillDirectories", [str(p) for p in config.skill_directories])
+                if needs_api_config:
+                    updated = config.rewrite.to_dict()
+                    rewrite_data["api"] = {**rewrite_data.get("api", {}), **updated["api"]}
+                    rewrite_data.setdefault("systemPrompt", updated["systemPrompt"])
+                    for key in ("agents", "keepRpcWarm", "defaultAgent"):
+                        rewrite_data.pop(key, None)
+                    data["rewrite"] = rewrite_data
+                self._write(data)
             if needs_prompt_config:
                 self._create_prompt_directory(default_prompts)
         except FileNotFoundError:
@@ -493,13 +557,10 @@ class ConfigStore:
             )
             self.save(config)
             self._create_prompt_directory(default_prompts)
-        except (TypeError, ValueError, json.JSONDecodeError):
-            broken = self.path.with_suffix(f".broken-{os.getpid()}.json")
-            try:
-                self.path.replace(broken)
-                self.recovered_path = broken
-            except OSError:
-                pass
+        except (TypeError, ValueError):
+            broken = self.path.with_suffix(f".broken-{os.getpid()}{self.path.suffix}")
+            self.path.replace(broken)
+            self.recovered_path = broken
             config = GhostwriterConfig(
                 prompt_templates=PromptTemplateConfig(directory=default_prompts)
             )
@@ -512,11 +573,18 @@ class ConfigStore:
         path.mkdir(parents=True, exist_ok=True, mode=0o700)
 
     def save(self, config: GhostwriterConfig) -> None:
+        self._write(config.to_dict())
+
+    def _write(self, data: dict[str, Any]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        temporary = self.path.with_suffix(f".tmp-{os.getpid()}")
-        temporary.write_text(
-            json.dumps(config.to_dict(), indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
-        os.chmod(temporary, 0o600)
-        temporary.replace(self.path)
+        source = json.dumps(data, indent=2, ensure_ascii=False)
+        if self.path.suffix == ".js":
+            source = f"export default {source};"
+        descriptor, filename = tempfile.mkstemp(dir=self.path.parent)
+        temporary = Path(filename)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                stream.write(source + "\n")
+            temporary.replace(self.path)
+        finally:
+            temporary.unlink(missing_ok=True)

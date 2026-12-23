@@ -88,7 +88,7 @@ async def test_save_failure_keeps_api_form_and_key_for_retry(monkeypatch: pytest
 
     async with app.run_test(size=(80, 28)) as pilot:
         await open_api_settings(pilot)
-        monkeypatch.setattr(app.config_store, "save", fail_save)
+        monkeypatch.setattr(app.config_store, "update", fail_save)
         app.screen.query_one("#api-key", Input).value = "test-key"
         await pilot.press("ctrl+enter")
         await pilot.pause()

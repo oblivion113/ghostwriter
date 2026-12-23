@@ -2,13 +2,14 @@
 
 Press **F2** to open Settings. Choose **Configure rewrite API** for the key, base URL, and model, or **Open config** for other options. Choose **Refresh** after editing the file. Rewrite also reloads settings before opening its dialog.
 
-On macOS, the file is `~/Library/Application Support/ghostwriter/config.json`. Other platforms use `platformdirs.user_config_path("ghostwriter")`.
+On macOS, the file is `~/Library/Application Support/ghostwriter/settings.js`. Other platforms use `platformdirs.user_config_path("ghostwriter") / "settings.js"`. On first launch Ghostwriter imports an existing `config.json` from that directory without modifying it. Only `settings.js` is read afterward.
 
-Omitted fields use defaults:
+The file is an ES module with a single JSON object after `export default`. Ghostwriter parses the data without executing JavaScript. Use double quotes, no comments, expressions, or trailing commas. Forms read the latest file and merge changed keys before writing it atomically. Formatting may change. Omitted fields use defaults:
 
-```json
-{
+```js
+export default {
   "version": 1,
+  "skillDirectories": ["~/.pi/agent/skills", "~/.gemini/config/skills"],
   "rewrite": {
     "api": {
       "baseUrl": "https://api.deepseek.com",
@@ -21,7 +22,7 @@ Omitted fields use defaults:
     "defaultTargetLanguage": "English",
     "instructions": "Preserve my tone and technical terminology."
   }
-}
+};
 ```
 
 `baseUrl` excludes `/chat/completions`; some compatible providers require `/v1`. HTTPS is required except for localhost. A saved key takes precedence over `apiKeyEnv`. Clearing the key in the API form restores environment-based authentication; the environment value is never copied into the config. Saved keys are plaintext, not encrypted.
@@ -43,6 +44,7 @@ Preserve every `__GW_*_ATTACHMENT_####__` token exactly once in custom prompts. 
 | --- | --- |
 | `ui` | `theme`: textual-dark, nord, gruvbox, catppuccin-mocha, tokyo-night, or rose-pine-moon |
 | `promptTemplates` | `directory`: folder of Markdown templates; defaults to `prompts` beside the config |
+| `skillDirectories` | Ordered array of global skill folders. An empty array disables global disk discovery. |
 | `fileSearch` | `includeHidden`, `skipDirectories`, `ignoreFiles`, `searchRoots`, `priorityDirectories`, `excludePatterns`, `excludePaths`, `respectGitignore`, `maxDepth`, `maxIndexedFiles`, `indexer`, `systemSearch`, `systemSearchRoots`, `fzfOptions`, `useGlobalFzfOptions` |
 | `fileSearch.pathDisplay` | `auto`: project-relative paths inside the current project, absolute outside; `full`: always absolute |
 
@@ -56,10 +58,20 @@ description: Review the proposed changes
 Review these changes for correctness and missing tests.
 ```
 
+### Prompts and skills
+
+**Settings → Customize folders** accepts a prompt directory and one global skill directory per line. Paths may start with `~`. Point each skills entry at a folder containing `<name>/SKILL.md`, or at a single skill folder. The defaults are Pi's `$PI_AGENT_DIR/skills` (normally `~/.pi/agent/skills`) and Antigravity CLI's `~/.gemini/config/skills`. Missing folders are skipped. To use a dotfiles collection directly, add its `skills` directory. Symlinks to the same file are read once.
+
+The library checks `.pi/skills`, `.agents/skills`, and `.agent/skills` from the **target project** up to the repository root, then the global list. The nearest project definition wins by name. Live commands published by the session fill in missing names, even when global disk discovery is disabled. Ghostwriter does not change the harness's own skill configuration. A command listed only by the session has no local frontmatter to show.
+
+`disable-model-invocation: true` marks a user-only skill. `user-invocable: false` or `disable-slash-command: true` keeps a skill visible for inspection but removes it from `/skill:` completion and prevents insertion. Use `Ctrl+R` to rescan after changing Markdown files.
+
 ### File search scope and ranking
 
+The **Files** folder controls the tree and `@` ranking. It does not change project skill discovery or how paths resolve in copied or injected prompts. For example, picking a screenshot outside the project inserts an absolute path.
+
 - `indexer`: `"auto"` (tries `fd`, then `rg --files`, then an `os.scandir` Python walk), `"fd"`, `"rg"`, or `"python"`.
-- `searchRoots`: ordered list of extra directories indexed alongside the active project root. Matches in the current project always rank ahead of `searchRoots[0]`, which ranks ahead of `searchRoots[1]`, and so on.
+- `searchRoots`: ordered list of extra directories indexed alongside the Files folder. Matches in that folder rank ahead of `searchRoots[0]`, which ranks ahead of `searchRoots[1]`, and so on.
 - `priorityDirectories`: folder names or relative prefixes (such as `"src"` or `"docs"`) boosted to the top within each search root.
 - `skipDirectories`, `excludePatterns`, `excludePaths`, `ignoreFiles`, `respectGitignore`, and `maxDepth`: narrow indexing to avoid virtual environments, build artifacts, and large unrelated trees.
 - `systemSearch` and `systemSearchRoots`: after three filename characters, Ghostwriter can also query macOS Spotlight (`mdfind`) or `locate`. On macOS, `mdfind` defaults to your home directory rather than `/`; pass `systemSearchRoots` to narrow it further, or set `"systemSearch": false` to rely strictly on your indexed roots.
@@ -67,6 +79,6 @@ Review these changes for correctness and missing tests.
 
 ## Recovery
 
-Invalid manual reloads leave the file untouched. Invalid configuration at startup is moved to `config.broken-<pid>.json` before defaults are created. JSON comments are unsupported.
+Invalid manual reloads leave the file untouched. Invalid configuration at startup is moved to `settings.broken-<pid>.js` before defaults are created.
 
-Legacy Pi rewrite settings are backed up once as `config.pre-api.json` and replaced with direct API defaults. Existing prompts and languages are preserved. The old shared `DEEPSEEK_API_KEY` setting migrates to `GHOSTWRITER_API_KEY`; no credential is copied from the old environment variable.
+Legacy Pi rewrite settings are backed up once as `settings.pre-api.js` and replaced with direct API defaults. Existing prompts and languages are preserved. The old shared `DEEPSEEK_API_KEY` setting migrates to `GHOSTWRITER_API_KEY`; no credential is copied from the old environment variable.
