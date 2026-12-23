@@ -552,7 +552,8 @@ class FileSearchIndex:
                 ordered_roots.append(resolved)
 
         entries: list[IndexedFileEntry] = []
-        seen_paths: set[Path] = set()
+        deduplicate = len(ordered_roots) > 1
+        seen_paths: set[Path] | None = set() if deduplicate else None
         for scope_priority, scope_root in enumerate(ordered_roots):
             is_primary = scope_priority == 0
             relatives = build_file_index(
@@ -568,10 +569,11 @@ class FileSearchIndex:
                 indexer=indexer,
             )
             for relative in relatives:
-                full_path = scope_root / relative
-                if not is_primary and full_path in seen_paths:
-                    continue
-                seen_paths.add(full_path)
+                if seen_paths is not None:
+                    full_path = scope_root / relative
+                    if not is_primary and full_path in seen_paths:
+                        continue
+                    seen_paths.add(full_path)
                 is_dir = relative.endswith("/")
                 label = _format_scoped_label(scope_root, relative, is_primary=is_primary)
                 trimmed = relative.rstrip("/")

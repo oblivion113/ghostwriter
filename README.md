@@ -163,7 +163,7 @@ Matches in the **Files** folder rank first, followed by `searchRoots` in the ord
 | `F4` | Translate / tidy (open options) |
 | `F8` | Quick translate / tidy (use last options) |
 | `Ctrl+Q` | Quit (does not write unsaved changes in `--edit` mode) |
-| `Tab` | Accept completion |
+| `Tab` | Accept completion, or indent by 2 spaces in the prompt |
 | `Escape` | Go back in Settings, or dismiss the current dialog or completion |
 
 Standalone drafts are saved automatically on normal exit. In `$EDITOR` mode, **Return** writes to the file supplied by the calling tool and exits without sending the prompt. **Quit** leaves that file unchanged.

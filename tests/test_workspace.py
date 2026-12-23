@@ -5,7 +5,6 @@ from pathlib import Path
 
 import httpx
 import pytest
-from PIL import Image
 from textual.widgets import TextArea
 from textual.widgets.text_area import Selection
 
@@ -46,7 +45,7 @@ async def test_tree_batch_and_folder_search_are_independent_of_target(tmp_path, 
     folder = tmp_path / "other folder"
     folder.mkdir()
     for name in ("a.png", "b.png"):
-        Image.new("RGB", (4, 4)).save(folder / name)
+        (folder / name).write_bytes(b"\x89PNG\r\n\x1a\n")
     (folder / "match.txt").touch()
     monkeypatch.chdir(project)
     app = GhostwriterApp(target_providers=[])

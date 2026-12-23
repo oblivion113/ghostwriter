@@ -244,8 +244,7 @@ PromptTextArea .prompt-template {
 }
 
 #preview-message,
-#text-preview,
-#image-preview {
+#text-preview {
     height: 1fr;
     min-height: 12;
     width: 1fr;

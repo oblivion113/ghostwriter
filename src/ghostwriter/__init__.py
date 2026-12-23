@@ -4,10 +4,20 @@ import argparse
 import os
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from .app import GhostwriterApp
+if TYPE_CHECKING:
+    from .app import GhostwriterApp
 
 __all__ = ["GhostwriterApp", "main", "main_antigravity_edit", "main_edit"]
+
+
+def __getattr__(name: str) -> object:
+    if name == "GhostwriterApp":
+        from .app import GhostwriterApp
+
+        return GhostwriterApp
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _ensure_tty_stdio() -> None:
@@ -77,6 +87,8 @@ def main() -> None:
     )
     args = parser.parse_args()
     _ensure_tty_stdio()
+    from .app import GhostwriterApp
+
     GhostwriterApp(
         initial_paths=args.paths,
         edit_path=args.edit,
@@ -92,6 +104,8 @@ def _run_editor_wrapper(prog: str, caller: str | None) -> None:
     parser.add_argument("file", type=Path, help="Temporary file passed by the calling CLI")
     args = parser.parse_args()
     _ensure_tty_stdio()
+    from .app import GhostwriterApp
+
     GhostwriterApp(edit_path=args.file, edit_caller=caller).run()
 
 

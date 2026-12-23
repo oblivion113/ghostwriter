@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, ClassVar, Literal
 
 from rich.style import Style
 from rich.text import Text
@@ -242,8 +242,14 @@ class PromptTextArea(TextArea):
         "prompt-template",
     }
 
-    def __init__(self, *args: object, **kwargs: object) -> None:
-        super().__init__(*args, **kwargs)
+    def __init__(
+        self,
+        *args: object,
+        tab_behavior: Literal["focus", "indent"] = "indent",
+        **kwargs: object,
+    ) -> None:
+        super().__init__(*args, tab_behavior=tab_behavior, **kwargs)
+        self.indent_width = 2
         theme = TextAreaTheme(
             "ghostwriter",
             cursor_line_style=Style(bgcolor="#1d2126"),
@@ -370,7 +376,6 @@ class GhostwriterApp(App[None]):
         self.selected_attachment_id: str | None = None
         self.initial_paths = initial_paths or []
         self._prompt_editor: PromptTextArea | None = None
-        self._image_preview: Any | None = None
         self._shared_http_client: httpx.AsyncClient | None = None
         rewrite_config = self.config.rewrite
         self.rewrite_defaults = RewriteOptions(
@@ -385,7 +390,6 @@ class GhostwriterApp(App[None]):
         self._completion_kind: CompletionKind | None = None
         self._folder_override: Path | None = None
         self._file_index_root: Path | None = None
-        self._file_index: list[str] = []
         self._file_search_index: FileSearchIndex | None = None
         self._file_index_building_root: Path | None = None
         self._system_completion_cache: dict[tuple[Path, str], list[FileCompletion]] = {}
@@ -503,6 +507,7 @@ class GhostwriterApp(App[None]):
                         self.draft.text,
                         id="prompt-editor",
                         soft_wrap=True,
+                        tab_behavior="indent",
                         show_line_numbers=False,
                         placeholder="Compose here; type @ for files or / for Skills and Prompts…",
                     )
@@ -1074,7 +1079,6 @@ class GhostwriterApp(App[None]):
     def _invalidate_file_index(self) -> None:
         self.workers.cancel_group(self, FILE_INDEX_WORKER_GROUP)
         self._file_index_root = None
-        self._file_index = []
         self._file_search_index = None
         self._file_index_building_root = None
         self._system_completion_cache.clear()
@@ -1131,7 +1135,6 @@ class GhostwriterApp(App[None]):
             return
         self._file_index_root = root
         self._file_search_index = index
-        self._file_index = index.labels
         if self._completion_context("file") is not None:
             self._update_file_completions()
 
@@ -1187,7 +1190,6 @@ class GhostwriterApp(App[None]):
                 index = self._build_scoped_index(root, search)
                 self._file_index_root = root
                 self._file_search_index = index
-                self._file_index = index.labels
             else:
                 self._start_file_index_build(root)
                 project_candidates = find_file_completions(
@@ -1218,7 +1220,7 @@ class GhostwriterApp(App[None]):
             project_candidates = find_file_completions(
                 root,
                 query,
-                self._file_index,
+                (),
                 limit=project_limit,
                 include_hidden=search.include_hidden,
                 fzf_options=search.fzf_options,
@@ -2005,24 +2007,10 @@ class GhostwriterApp(App[None]):
             case "remove-attachment":
                 self._remove_selected_attachment()
 
-    def _get_or_mount_image_preview(self) -> Any:
-        if self._image_preview is None:
-            # Lazily import textual_image so startup avoids Pillow and terminal escape probes.
-            from textual_image.widget import Image
-
-            image = Image(None, id="image-preview")
-            image.display = False
-            self.query_one("#side-pane", VerticalScroll).mount(image)
-            self._image_preview = image
-        return self._image_preview
-
     def _show_attachment_preview(self, attachment: Attachment | None) -> None:
         text_preview = self.query_one("#text-preview", TextArea)
         path = self.query_one("#preview-path", Static)
         message = self.query_one("#preview-message", Static)
-        if self._image_preview is not None:
-            self._image_preview.image = None
-            self._image_preview.display = False
         if text_preview.display:
             text_preview.clear()
             text_preview.display = False
@@ -2040,10 +2028,8 @@ class GhostwriterApp(App[None]):
             message.update("Directory preview unavailable")
             return
         if attachment.kind == "image" and attachment.source.exists():
-            image = self._get_or_mount_image_preview()
-            image.image = attachment.source
-            image.display = True
-            message.display = False
+            message.display = True
+            message.update("Image preview not supported")
             return
 
         try:

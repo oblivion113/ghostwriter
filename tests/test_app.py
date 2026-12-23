@@ -90,12 +90,16 @@ async def test_plain_paste_is_inserted_once(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("text", [
-    "这是一段很长的语音输入，应该完整保留。" * 5_000,
-    "Long dictation with spaces. " * 4_000,
-    "x" * 100_000,
-    "Multiple lines of dictated text.\n" * 2_000,
-])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "这是一段很长的语音输入，应该完整保留。" * 5_000,
+        "Long dictation with spaces. " * 4_000,
+        "x" * 100_000,
+        "Multiple lines of dictated text.\n" * 2_000,
+    ],
+    ids=["cjk-90k", "english-112k", "single-word-100k", "multiline-2000"],
+)
 async def test_large_dictation_paste_survives_edit_and_resize(
     tmp_path: Path, text: str,
 ) -> None:
@@ -210,6 +214,80 @@ async def test_code_attachment_has_raw_text_preview(tmp_path: Path) -> None:
         preview = app.query_one("#text-preview")
         assert preview.display
         assert preview.text == "def answer():\n    return 42\n"
+
+
+@pytest.mark.asyncio
+async def test_image_attachments_report_unsupported_preview_when_selected(tmp_path: Path) -> None:
+    first = tmp_path / "first.png"
+    second = tmp_path / "second.jpg"
+    first.write_bytes(b"\x89PNG\r\n\x1a\n")
+    second.write_bytes(b"\xff\xd8\xff\xd9")
+    app = GhostwriterApp()
+    app.draft = Draft(text="")
+    app.store = DraftStore(tmp_path / "draft.json")
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        app._project_root = lambda: tmp_path
+        app._add_paths((first, second))
+        await pilot.pause()
+
+        editor = app.query_one("#prompt-editor")
+        before_text = editor.text
+        table = app.query_one("#attachments")
+        table.focus()
+        await pilot.press("down")
+        await pilot.pause()
+
+        assert app.selected_attachment_id == app.draft.attachments[1].id
+        assert app.query_one("#preview-path").render().plain == "second.jpg"
+        assert app.query_one("#preview-message").display
+        assert app.query_one("#preview-message").render().plain == "Image preview not supported"
+        assert not app.query_one("#text-preview").display
+        assert not app.query("#image-preview")
+        assert editor.text == before_text
+
+
+@pytest.mark.asyncio
+async def test_prompt_tab_indents_by_two_spaces_without_losing_focus(tmp_path: Path) -> None:
+    source = tmp_path / "notes.md"
+    source.write_text("notes", encoding="utf-8")
+    app = GhostwriterApp()
+    app.draft = Draft(text="")
+    app.store = DraftStore(tmp_path / "draft.json")
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        app._project_root = lambda: tmp_path
+        editor = app.query_one("#prompt-editor")
+        editor.focus()
+
+        await pilot.press("tab")
+        await pilot.pause()
+        assert app.focused is editor
+        assert editor.text == "  "
+
+        await pilot.press("tab")
+        await pilot.pause()
+        assert app.focused is editor
+        assert editor.text == "    "
+
+        # When completions are visible, Tab still accepts the match and Escape dismisses it.
+        editor.load_text("@not")
+        editor.cursor_location = (0, 4)
+        app._update_file_completions()
+        await pilot.pause()
+        assert app.query_one("#prompt-completions").display
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not app.query_one("#prompt-completions").display
+        assert app.focused is editor
+
+        app._update_file_completions()
+        await pilot.pause()
+        await pilot.press("tab")
+        await pilot.pause()
+        assert editor.text == "@notes.md "
+        assert app.focused is editor
 
 
 @pytest.mark.asyncio
@@ -952,7 +1030,7 @@ async def test_refresh_command_rebuilds_file_index(tmp_path: Path) -> None:
     async with app.run_test(size=(120, 40)):
         app._project_root = lambda: tmp_path
         app._file_index_root = tmp_path
-        app._file_index = []
+        app._file_search_index = None
         added = tmp_path / "added-after-launch.md"
         added.touch()
 
@@ -1275,3 +1353,27 @@ async def test_system_search_can_be_disabled_in_config(
         await asyncio.sleep(0.05)
 
         assert calls == []
+
+
+def test_app_import_defers_httpx_and_package_exports_app_lazily() -> None:
+    import subprocess
+    import sys
+
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys, ghostwriter.config; "
+                "assert 'textual' not in sys.modules; "
+                "import ghostwriter.app; "
+                "assert 'httpx' not in sys.modules; "
+                "from ghostwriter import GhostwriterApp; "
+                "assert GhostwriterApp is ghostwriter.app.GhostwriterApp"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert probe.returncode == 0, probe.stderr

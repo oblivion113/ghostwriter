@@ -19,7 +19,7 @@ uv run pytest
 uv run ghostwriter
 ```
 
-Tests isolate app state and mock HTTP; they need no real credentials or running coding tool. Coverage includes long paste, Clear, API settings, review history/errors, multiple delivery providers, and the Pi socket protocol.
+Tests isolate app state and mock HTTP; they need no real credentials or running coding tool. Coverage includes long paste, All → Delete, API settings, review history/errors, multiple delivery providers, and the Pi socket protocol.
 
 ## Local installation
 

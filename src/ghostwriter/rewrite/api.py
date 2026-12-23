@@ -4,11 +4,13 @@ import asyncio
 import json
 import os
 from collections.abc import Callable
-from typing import Protocol
-
-import httpx
+from typing import TYPE_CHECKING, Protocol
+from urllib.parse import urlsplit
 
 from ghostwriter.config import RewriteApiConfig
+
+if TYPE_CHECKING:
+    import httpx
 
 _HTTP_ERROR_HINTS = {
     400: "Check the model, token limits, and input/context length.",
@@ -36,6 +38,8 @@ class RewriteClient(Protocol):
 
 def create_shared_http_client(timeout_seconds: float = 180.0) -> httpx.AsyncClient:
     """Create a pooled async HTTP client reused across rewrite workflows to avoid TLS reconnects."""
+    import httpx
+
     return httpx.AsyncClient(
         timeout=httpx.Timeout(timeout_seconds, connect=15.0),
         follow_redirects=False,
@@ -60,6 +64,8 @@ class ChatSession:
             self._client = http_client
             self._owns_client = False
         else:
+            import httpx
+
             self._client = httpx.AsyncClient(
                 timeout=httpx.Timeout(config.timeout_seconds, connect=15.0),
                 transport=transport,
@@ -72,7 +78,7 @@ class ChatSession:
         if not key:
             raise RewriteApiError(
                 f"Set {self.config.api_key_env or 'an API key'} before starting Ghostwriter, "
-                "or choose API in the top bar to enter a key."
+                "or open Settings (F2) → Configure rewrite API to enter a key."
             )
         return key
 
@@ -90,7 +96,7 @@ class ChatSession:
         }
         # DeepSeek enables thinking by default; prose editing favors lower latency.
         # Do not send this provider-specific option to other compatible endpoints.
-        if httpx.URL(self.config.base_url).host == "api.deepseek.com":
+        if urlsplit(self.config.base_url).hostname == "api.deepseek.com":
             payload["thinking"] = {"type": "disabled"}
         return payload
 
@@ -127,6 +133,8 @@ class ChatSession:
         return cls._validate_completion(content, reason)
 
     async def prompt(self, text: str) -> str:
+        import httpx
+
         key = self._resolve_api_key()
         messages = [*self.messages, {"role": "user", "content": text}]
         try:
@@ -165,6 +173,8 @@ class ChatSession:
         on_delta: Callable[[str], None] | None = None,
     ) -> str:
         """Stream Chat Completions tokens over SSE, falling back cleanly if JSON is returned."""
+        import httpx
+
         key = self._resolve_api_key()
         messages = [*self.messages, {"role": "user", "content": text}]
         chunks: list[str] = []
