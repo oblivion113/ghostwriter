@@ -21,7 +21,7 @@ def test_config_store_creates_editable_defaults(tmp_path: Path) -> None:
     config = ConfigStore(path).load()
 
     assert path.is_file()
-    assert config.ui.theme == "textual-dark"
+    assert config.ui.theme == "obsidian-ink"
     assert config.prompt_templates.directory == tmp_path / "prompts"
     assert config.prompt_templates.directory.is_dir()
     assert config.file_search.include_hidden is False
@@ -59,7 +59,7 @@ def test_config_loads_api_languages_and_custom_prompt(tmp_path: Path) -> None:
         json.dumps(
             {
                 "version": 1,
-                "ui": {"theme": "nord"},
+                "ui": {"theme": "sumi-jade"},
                 "promptTemplates": {"directory": "~/.pi/agent/prompts"},
                 "fileSearch": {
                     "includeHidden": True,
@@ -89,7 +89,7 @@ def test_config_loads_api_languages_and_custom_prompt(tmp_path: Path) -> None:
 
     config = ConfigStore(path).load()
 
-    assert config.ui.theme == "nord"
+    assert config.ui.theme == "sumi-jade"
     assert config.prompt_templates.directory == Path.home() / ".pi/agent/prompts"
     assert config.file_search.include_hidden
     assert not config.file_search.use_global_fzf_options
@@ -136,6 +136,21 @@ def test_config_rejects_invalid_prompt_template_directory() -> None:
 def test_config_rejects_unknown_theme() -> None:
     with pytest.raises(ValueError, match="ui.theme"):
         GhostwriterConfig.from_dict({"version": 1, "ui": {"theme": "unknown"}})
+
+
+def test_config_migrates_legacy_theme_names() -> None:
+    assert (
+        GhostwriterConfig.from_dict({"version": 1, "ui": {"theme": "textual-dark"}}).ui.theme
+        == "obsidian-ink"
+    )
+    assert (
+        GhostwriterConfig.from_dict({"version": 1, "ui": {"theme": "nord"}}).ui.theme
+        == "sumi-jade"
+    )
+    assert (
+        GhostwriterConfig.from_dict({"version": 1, "ui": {"theme": "rose-pine-moon"}}).ui.theme
+        == "velvet-plum"
+    )
 
 
 def test_config_rejects_unknown_attachment_path_display() -> None:

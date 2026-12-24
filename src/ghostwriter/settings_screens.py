@@ -16,6 +16,7 @@ from textual.widgets import Button, Input, Label, OptionList, Static
 from textual.widgets.option_list import Option
 
 from .layout import uses_stacked_layout
+from .themes import get_palette
 
 
 class SettingsPopup[Result](ModalScreen[Result]):
@@ -39,7 +40,7 @@ class SettingsPopup[Result](ModalScreen[Result]):
                 yield Button(
                     "Back" if self.back else "Close",
                     id="settings-back" if self.back else "settings-close",
-                    classes="tool-button settings-dismiss",
+                    classes="ghost-button settings-dismiss",
                     compact=True,
                     flat=True,
                     tooltip="Return to Settings (Esc)" if self.back else "Close (Esc)",
@@ -121,6 +122,7 @@ class KeymapScreen(SettingsPopup[None]):
         self.bindings_snapshot = tuple(source.active_bindings.values())
 
     def compose_body(self) -> ComposeResult:
+        palette = get_palette(self.app.theme)
         grouped: dict[tuple[object, str, str], list[str]] = {}
         for namespace, binding, enabled, _ in self.bindings_snapshot:
             if enabled and binding.description and not binding.system:
@@ -128,14 +130,20 @@ class KeymapScreen(SettingsPopup[None]):
                 keys.append(self.app.get_key_display(binding))
 
         table = Table.grid(padding=(0, 2))
-        table.add_column(style="bold", overflow="fold")
+        table.add_column(style=f"bold {palette.primary}", overflow="fold")
         table.add_column(ratio=1, overflow="fold")
         table.add_row(Text("@  /"), Text("Find files, prompts, or skills · Tab accepts a match"))
-        table.add_row(Text("↑ ↓  /  ← →"), Text("Skills & Prompts: browse / switch sections · Enter inserts"))
+        table.add_row(
+            Text("↑ ↓  /  ← →"), Text("Skills & Prompts: browse / switch sections · Enter inserts")
+        )
         table.add_row(Text("Space"), Text("File tree: mark files or folders · Ctrl+Enter inserts"))
         table.add_row(Text("Ctrl+G"), Text("File tree: use highlighted folder for @ search"))
-        table.add_row(Text("F4  F5  F8"), Text("Use selected text, or the full draft without a selection"))
-        table.add_row(Text("Ctrl+C  Cmd+C"), Text("Copy selected text verbatim if forwarded by the terminal"))
+        table.add_row(
+            Text("F4  F5  F8"), Text("Use selected text, or the full draft without a selection")
+        )
+        table.add_row(
+            Text("Ctrl+C  Cmd+C"), Text("Copy selected text verbatim if forwarded by the terminal")
+        )
         rows = sorted(grouped.items(), key=lambda row: row[0][0] is not self.app)
         for (_, _, description), keys in rows:
             table.add_row(Text("  ".join(dict.fromkeys(keys))), Text(description))

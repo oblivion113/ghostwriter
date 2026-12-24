@@ -23,18 +23,10 @@ from .files import (
 )
 from .integrations import default_skill_directories
 from .model import PathDisplay
+from .themes import DEFAULT_THEME, LEGACY_THEME_MAP, UI_THEMES
 
 CONFIG_VERSION = 1
-DEFAULT_THEME = "textual-dark"
 DEFAULT_PROMPT_TEMPLATE_DIRECTORY = user_config_path("ghostwriter") / "prompts"
-UI_THEMES = (
-    "textual-dark",
-    "nord",
-    "gruvbox",
-    "catppuccin-mocha",
-    "tokyo-night",
-    "rose-pine-moon",
-)
 DEFAULT_REWRITE_SYSTEM_PROMPT = """Transform the supplied draft into a prompt for another model.
 Return only the complete transformed text: no preface, explanation, or enclosing code fence.
 Both translation and tidying produce English unless another target language is explicitly selected.
@@ -367,6 +359,8 @@ class UIConfig:
         if not isinstance(data, dict):
             raise TypeError("ui must be an object")
         theme = data.get("theme", DEFAULT_THEME)
+        if isinstance(theme, str) and theme in LEGACY_THEME_MAP:
+            theme = LEGACY_THEME_MAP[theme]
         if not isinstance(theme, str) or theme not in UI_THEMES:
             raise ValueError(f"ui.theme must be one of: {', '.join(UI_THEMES)}")
         return cls(theme=theme)

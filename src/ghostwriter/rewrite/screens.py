@@ -11,6 +11,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Checkbox, Input, Label, Select, Static, TextArea
 
 from ghostwriter.config import RewriteConfig
+from ghostwriter.themes import build_text_area_theme, get_palette
 
 from .service import RewriteOptions
 
@@ -40,7 +41,7 @@ class RewriteConfigScreen(ModalScreen[RewriteOptions | None]):
             yield Label("TRANSLATE / TIDY", classes="dialog-title")
             yield Static(
                 "Choose Translate, Tidy, or both. Both default to English. "
-                "Configure the model with API in the main window; edit prompts through Settings.",
+                "Configure the model via Settings → Configure rewrite API.",
                 classes="dialog-help",
             )
             with Horizontal(classes="checkbox-row"):
@@ -168,10 +169,16 @@ class RewriteReviewScreen(ModalScreen[ReviewDecision]):
                 yield Button(
                     "Reject",
                     id="review-reject",
-                    classes="tool-button",
+                    classes="tool-button danger-action",
                     compact=True,
                     flat=True,
                 )
+
+    def on_mount(self) -> None:
+        area = self.query_one("#rewrite-result", TextArea)
+        theme = build_text_area_theme(get_palette(self.app.theme))
+        area.register_theme(theme)
+        area.theme = theme.name
 
     def _current_text(self) -> str:
         return self.query_one("#rewrite-result", TextArea).text

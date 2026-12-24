@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -15,6 +14,61 @@ from ghostwriter.integrations import (
     HarnessStatus,
     PiIntegration,
 )
+
+
+def test_pi_integration_detects_configures_and_unconfigures_safely(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    profile = tmp_path / ".zshrc"
+    profile.write_text('export PATH="$HOME/.local/bin:$PATH"\n', encoding="utf-8")
+    agent_dir = tmp_path / "pi-agent"
+    agent_dir.mkdir()
+    monkeypatch.setattr(
+        "ghostwriter.integrations.shutil.which",
+        lambda name: "/opt/homebrew/bin/pi" if name == "pi" else None,
+    )
+
+    integration = PiIntegration(profile_path=profile, shell="/bin/zsh", agent_dir=agent_dir)
+    before = integration.detect()
+    assert before.detected is True
+    assert before.configured is False
+
+    message = integration.configure()
+    assert str(profile) in message
+    saved = profile.read_text(encoding="utf-8")
+    assert 'export PATH="$HOME/.local/bin:$PATH"' in saved
+    assert 'VISUAL="ghostwriter-pi" EDITOR="ghostwriter-pi" command pi "$@"' in saved
+    assert integration.detect().configured is True
+
+    # Re-applying is idempotent and does not duplicate the managed block.
+    integration.configure()
+    assert profile.read_text(encoding="utf-8").count("# >>> ghostwriter pi >>>") == 1
+
+    integration.unconfigure()
+    assert profile.read_text(encoding="utf-8") == 'export PATH="$HOME/.local/bin:$PATH"\n'
+    assert integration.detect().configured is False
+
+
+def test_pi_integration_supports_fish_shell_syntax(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    profile = tmp_path / "config.fish"
+    monkeypatch.setattr(
+        "ghostwriter.integrations.shutil.which",
+        lambda name: "/opt/homebrew/bin/pi" if name == "pi" else None,
+    )
+
+    integration = PiIntegration(profile_path=profile, shell="/opt/homebrew/bin/fish")
+    integration.configure()
+    saved = profile.read_text(encoding="utf-8")
+    assert "function pi --wraps pi" in saved
+    assert "env VISUAL=ghostwriter-pi EDITOR=ghostwriter-pi command pi $argv" in saved
+    assert integration.detect().configured is True
+
+    integration.unconfigure()
+    assert profile.read_text(encoding="utf-8") == ""
 
 
 def test_antigravity_integration_detects_configures_and_unconfigures_safely(
@@ -71,51 +125,6 @@ def test_antigravity_configure_rejects_corrupt_settings_without_overwriting(tmp_
     assert settings_path.read_text(encoding="utf-8") == "{not-json"
 
 
-def test_pi_integration_detects_and_runs_install_remove(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    repo = tmp_path / "repo"
-    (repo / "extensions").mkdir(parents=True)
-    (repo / "extensions" / "ghostwriter.ts").write_text("// ext", encoding="utf-8")
-    agent_dir = tmp_path / "pi-agent"
-    agent_dir.mkdir()
-    monkeypatch.setattr(
-        "ghostwriter.integrations.shutil.which",
-        lambda name: "/usr/local/bin/pi" if name == "pi" else None,
-    )
-
-    commands: list[list[str]] = []
-
-    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-        commands.append(cmd)
-        if cmd[1] == "install":
-            (agent_dir / "settings.json").write_text(
-                json.dumps({"packages": [str(repo.resolve())]}),
-                encoding="utf-8",
-            )
-        elif cmd[1] == "remove":
-            (agent_dir / "settings.json").write_text(
-                json.dumps({"packages": []}),
-                encoding="utf-8",
-            )
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-
-    monkeypatch.setattr("ghostwriter.integrations.subprocess.run", fake_run)
-
-    integration = PiIntegration(repo_root=repo, agent_dir=agent_dir)
-    assert integration.detect().detected is True
-    assert integration.detect().configured is False
-
-    integration.configure()
-    assert commands[-1] == ["/usr/local/bin/pi", "install", str(repo.resolve())]
-    assert integration.detect().configured is True
-
-    integration.unconfigure()
-    assert commands[-1] == ["/usr/local/bin/pi", "remove", str(repo.resolve())]
-    assert integration.detect().configured is False
-
-
 @dataclass
 class FakeIntegration:
     id: str
@@ -148,9 +157,13 @@ class FakeIntegration:
 
 @pytest.mark.asyncio
 async def test_settings_integrations_dialog_is_strictly_opt_in() -> None:
-    pi = FakeIntegration("pi", "Pi", "Pi summary", detected=True, configured=True)
-    agy = FakeIntegration("antigravity", "Antigravity CLI", "Agy summary", detected=True, configured=False)
-    missing = FakeIntegration("other", "Other CLI", "Other summary", detected=False, configured=False)
+    pi = FakeIntegration("pi", "Pi (Ctrl+G)", "Pi summary", detected=True, configured=True)
+    agy = FakeIntegration(
+        "antigravity", "Antigravity CLI", "Agy summary", detected=True, configured=False
+    )
+    missing = FakeIntegration(
+        "other", "Other CLI", "Other summary", detected=False, configured=False
+    )
 
     app = GhostwriterApp(integrations=(pi, agy, missing))
 

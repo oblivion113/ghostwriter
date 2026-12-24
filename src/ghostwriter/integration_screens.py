@@ -55,6 +55,12 @@ class IntegrationsScreen(SettingsPopup[dict[str, bool] | None]):
                     classes="integration-detail",
                     markup=False,
                 )
+            yield Static(
+                "Other CLIs (Ctrl+G external editor)\n"
+                'Set VISUAL="ghostwriter-edit" or EDITOR="ghostwriter-edit" in your shell profile.',
+                classes="integration-note",
+                markup=False,
+            )
             with Horizontal(classes="dialog-actions"):
                 yield Button(
                     "Apply",

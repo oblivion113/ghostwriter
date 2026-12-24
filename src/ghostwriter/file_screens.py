@@ -15,6 +15,7 @@ from textual.widgets import Button, DirectoryTree, Input, Static
 from textual.widgets.tree import TreeNode
 
 from .settings_screens import SettingsPopup
+from .themes import get_palette
 
 
 class FolderInput(Input):
@@ -93,8 +94,12 @@ class FileTree(DirectoryTree):
     def render_label(self, node: TreeNode, base_style: Style, style: Style) -> Text:
         label = super().render_label(node, base_style, style)
         if self.multiple and node.data is not None:
+            palette = get_palette(self.app.theme)
             checked = node.data.path in self.marked
-            mark = Text("[✓] " if checked else "[ ] ", style="bold green" if checked else "dim")
+            mark = Text(
+                "[✓] " if checked else "[ ] ",
+                style=Style(bold=True, color=palette.success) if checked else Style(color=palette.muted),
+            )
             mark.apply_meta({"mark": True})
             return mark + label
         return label
@@ -163,7 +168,7 @@ class FileTreeScreen(SettingsPopup[FileChoice | None]):
             yield Button(
                 "Replace" if self.replace else "Insert",
                 id="tree-insert",
-                classes="tool-button",
+                classes="tool-button primary-action",
                 compact=True,
                 flat=True,
             )

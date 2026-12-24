@@ -1,48 +1,45 @@
 # Development
 
-Python 3.12+ and uv are required. Node.js/npm are needed for the Pi extension and combined checks. Pi itself is needed only for manual injection testing.
+Python 3.12+ and uv are required.
 
 ```bash
 uv sync --dev
-npm ci
 ./scripts/check
 ./scripts/build
 ```
 
-`check` runs TypeScript checking, Ruff, and pytest. `build` writes the extension to `build/pi/` and Python distributions to `dist/`. Generated files are ignored by Git.
+`check` runs Ruff and pytest. `build` writes Python distributions to `dist/`. Generated files are ignored by Git.
 
-For Python-only work:
+To launch locally during development:
 
 ```bash
-uv run ruff check .
-uv run pytest
 uv run ghostwriter
+uv run ghostwriter-pi /tmp/test-prompt.txt
+uv run ghostwriter-agy /tmp/test-prompt.txt
 ```
 
-Tests isolate app state and mock HTTP; they need no real credentials or running coding tool. Coverage includes long paste, All → Delete, API settings, review history/errors, multiple delivery providers, and the Pi socket protocol.
+Tests isolate app state and mock HTTP; they need no real credentials or running coding tool. Coverage includes long paste, All → Delete, API settings, review history and errors, `$EDITOR` handoff for Pi and Antigravity, and theme consistency across all signature palettes.
 
 ## Local installation
 
-`uv tool install --force --editable .` installs the editor without Pi. Rerun it after runtime dependencies change.
+`uv tool install --force --editable .` installs `ghostwriter`, `ghostwriter-pi`, `ghostwriter-agy`, and `ghostwriter-edit`. Rerun it after runtime dependencies change.
 
-`./scripts/setup` additionally builds the extension and registers this repository through `pi install`, changing user-level Pi settings. Restart Pi or run `/reload` afterward. For temporary testing, use `pi -e ./extensions/ghostwriter.ts`.
+`./scripts/setup` installs the CLI commands and optionally configures Pi (via a scoped shell-profile wrapper) and Antigravity CLI (`~/.gemini/antigravity-cli/settings.json`) after confirmation.
 
 ## Troubleshooting
 
-- Missing Pi target: check `pi list`, `/ghostwriter-status`, the registry under `<Pi agent dir>/run/ghostwriter/`, and **Ctrl+R**.
-- Rejected injection: refresh after a session, working-directory, or process change. Target validation intentionally rejects stale requests.
-- Rewrite errors: open **Settings → Configure rewrite API**. Check the key, endpoint, model, account balance, and context/output limits. Pi credentials are not used.
+- Rewrite errors: open **Settings → Configure rewrite API**. Check the key, endpoint, model, account balance, and context or output limits.
+- External editor not opening on `Ctrl+G`: verify `VISUAL` or `EDITOR` in your shell (`echo "$VISUAL" "$EDITOR"`) or `"editor"` in `~/.gemini/antigravity-cli/settings.json`, and restart the calling CLI after changing environment variables.
 - Terminal input: use a terminal with mouse reporting and bracketed paste. Multiplexers must pass these events through.
 
 ## Changes and releases
 
-Keep protocol constants, validation, and tests synchronized between Python and TypeScript. Add migration tests before changing persisted data. New target integrations implement `TargetProvider` and `Target`; do not add transport-specific branches to the editor.
+Add migration tests before changing persisted data. Keep all colors defined through `src/ghostwriter/themes.py` variables rather than hardcoded values.
 
-Before release, update package versions and the changelog, run checks/builds, inspect package contents, and manually verify a non-submitting Pi injection. Automated API tests do not replace a real-provider smoke test.
+Before release, update package versions and the changelog, run checks and builds, inspect package contents, and verify `Ctrl+G` round-trips in Pi and Antigravity CLI.
 
 To uninstall:
 
 ```bash
-./scripts/uninstall-pi-extension
 uv tool uninstall ghostwriter
 ```

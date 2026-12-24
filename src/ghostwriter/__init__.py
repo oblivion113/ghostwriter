@@ -9,7 +9,13 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .app import GhostwriterApp
 
-__all__ = ["GhostwriterApp", "main", "main_antigravity_edit", "main_edit"]
+__all__ = [
+    "GhostwriterApp",
+    "main",
+    "main_antigravity_edit",
+    "main_edit",
+    "main_pi_edit",
+]
 
 
 def __getattr__(name: str) -> object:
@@ -63,21 +69,24 @@ def _ensure_tty_stdio() -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="ghostwriter",
-        description="Compose and rewrite prompts for coding CLIs; supports Pi injection, Antigravity $EDITOR mode, and clipboard copy.",
+        description=(
+            "Compose and rewrite prompts for coding CLIs; supports $EDITOR (Ctrl+G) "
+            "mode for Pi and Antigravity CLI, plus standalone clipboard copy."
+        ),
     )
     parser.add_argument(
         "--edit",
         type=Path,
         default=None,
         metavar="FILE",
-        help="Edit FILE as an external $EDITOR (for example via Ctrl+G in Antigravity CLI)",
+        help="Edit FILE as an external $EDITOR (via Ctrl+G in Pi, Antigravity CLI, or other CLIs)",
     )
     parser.add_argument(
         "--caller",
         type=str,
         default=None,
         metavar="NAME",
-        help="Label the $EDITOR target session (for example: antigravity)",
+        help="Identify the calling CLI in $EDITOR mode (for example: pi, antigravity)",
     )
     parser.add_argument(
         "paths",
@@ -115,3 +124,7 @@ def main_edit() -> None:
 
 def main_antigravity_edit() -> None:
     _run_editor_wrapper("ghostwriter-agy", "antigravity")
+
+
+def main_pi_edit() -> None:
+    _run_editor_wrapper("ghostwriter-pi", "pi")

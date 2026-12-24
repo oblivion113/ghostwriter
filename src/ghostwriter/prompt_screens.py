@@ -17,7 +17,8 @@ from textual.widgets.option_list import Option
 from .config import GhostwriterConfig
 from .prompt_templates import PromptTemplate
 from .settings_screens import SettingsPopup
-from .targets import Skill
+from .skills import Skill
+from .themes import ThemePalette, build_text_area_theme, get_palette
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,15 +94,15 @@ class PromptTemplateScreen(SettingsPopup[PromptDecision | None]):
         with VerticalScroll(id="metadata-scroll", can_focus=False):
             yield Static("", id="library-metadata", markup=False)
         with HorizontalScroll(classes="dialog-actions", can_focus=False):
-            for name, title in (
-                ("insert", "Insert"),
-                ("expand", "Expand"),
-                ("open-folder", "Prompt folder"),
+            for name, title, classes in (
+                ("insert", "Insert", "tool-button primary-action"),
+                ("expand", "Expand", "tool-button"),
+                ("open-folder", "Prompt folder", "tool-button"),
             ):
                 yield Button(
                     title,
                     id=f"prompt-template-{name}",
-                    classes="tool-button",
+                    classes=classes,
                     compact=True,
                     flat=True,
                 )
@@ -110,10 +111,11 @@ class PromptTemplateScreen(SettingsPopup[PromptDecision | None]):
         self.set_class(event.size.height < 25, "library-short")
 
     def on_mount(self) -> None:
+        palette = get_palette(self.app.theme)
         first = None
         for prefix, items in (("skill", self.skills), ("prompt-template", self.templates)):
             options = self.query_one(f"#{prefix}-list", LibraryList)
-            options.add_options(Option(self._label(item), id=item.name) for item in items)
+            options.add_options(Option(self._label(item, palette), id=item.name) for item in items)
             options.display = bool(items)
             self.query_one(f"#{prefix}-empty").display = not items
             if items and first is None:
@@ -128,10 +130,13 @@ class PromptTemplateScreen(SettingsPopup[PromptDecision | None]):
             self.query_one("#prompt-template-open-folder").focus()
 
     @staticmethod
-    def _label(item: PromptTemplate | Skill) -> Text:
+    def _label(item: PromptTemplate | Skill, palette: ThemePalette) -> Text:
         label = Text(no_wrap=True, overflow="ellipsis")
         skill = isinstance(item, Skill)
-        label.append(item.name, style=Style(bold=True, color="#91d7ae" if skill else "#ebc880"))
+        label.append(
+            item.name,
+            style=Style(bold=True, color=palette.success if skill else palette.warning),
+        )
         if isinstance(item, Skill):
             mode = {
                 (True, True): "User + model",
@@ -141,10 +146,10 @@ class PromptTemplateScreen(SettingsPopup[PromptDecision | None]):
             }
             label.append(
                 f"    {item.scope}  ·  {mode[item.user_invocable, item.model_invocable]}",
-                style="dim",
+                style=Style(color=palette.muted),
             )
         label.append("\n")
-        label.append(" ".join(item.description.split()) or " ", style=Style(color="#98a4b3"))
+        label.append(" ".join(item.description.split()) or " ", style=Style(color=palette.muted))
         return label
 
     def _item(self, options: OptionList, index: int) -> PromptTemplate | Skill:
@@ -154,19 +159,21 @@ class PromptTemplateScreen(SettingsPopup[PromptDecision | None]):
         if self.preview is item:
             return
         self.preview = item
+        palette = get_palette(self.app.theme)
         panel = self.query_one("#metadata-scroll", VerticalScroll)
         reference = item.token if isinstance(item, Skill) else item.reference
         title = Text(" DETAILS   ")
-        title.append(reference, style="#91d7ae" if isinstance(item, Skill) else "#ebc880")
+        title.append(
+            reference,
+            style=palette.success if isinstance(item, Skill) else palette.warning,
+        )
         title.append(" ")
         panel.border_title = title
         text = Text(item.frontmatter or item.description)
-        text.highlight_regex(r"(?m)^[\w-]+:", style="bold #9bbfd2")
+        text.highlight_regex(r"(?m)^[\w-]+:", style=f"bold {palette.secondary}")
         if text:
             text.append("\n")
-        text.append(
-            str(item.path) if item.path else "Published by the target session", style="#8996a8"
-        )
+        text.append(str(item.path) if item.path else "", style=palette.muted)
         self.query_one("#library-metadata", Static).update(text)
         panel.scroll_home(animate=False)
 
@@ -241,14 +248,26 @@ class FolderSettingsScreen(SettingsPopup[None]):
         yield Input(str(self.config.prompt_templates.directory), id="prompts-path", compact=True)
         yield Label("Global skill folders", classes="section-title")
         yield Static(
-            "One path per line, in priority order. Remove all lines for project and session skills only.",
+            "One path per line, in priority order. Remove all lines for project skills only.",
             classes="dialog-help",
         )
         yield TextArea(
             "\n".join(map(str, self.config.skill_directories)), id="skill-paths", soft_wrap=False
         )
         with HorizontalScroll(classes="dialog-actions", can_focus=False):
-            yield Button("Save", id="folders-save", classes="tool-button", compact=True, flat=True)
+            yield Button(
+                "Save",
+                id="folders-save",
+                classes="tool-button primary-action",
+                compact=True,
+                flat=True,
+            )
+
+    def on_mount(self) -> None:
+        area = self.query_one("#skill-paths", TextArea)
+        theme = build_text_area_theme(get_palette(self.app.theme))
+        area.register_theme(theme)
+        area.theme = theme.name
 
     @on(Button.Pressed, "#folders-save")
     def action_save(self) -> None:

@@ -3,13 +3,20 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
-import subprocess
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
+
+_PI_BLOCK_START = "# >>> ghostwriter pi >>>"
+_PI_BLOCK_END = "# <<< ghostwriter pi <<<"
+_PI_BLOCK_PATTERN = re.compile(
+    rf"\n?{re.escape(_PI_BLOCK_START)}\n.*?\n{re.escape(_PI_BLOCK_END)}\n?",
+    re.DOTALL,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,10 +48,6 @@ class HarnessIntegration(Protocol):
     def unconfigure(self) -> str: ...
 
 
-def _default_repo_root() -> Path:
-    return Path(__file__).resolve().parents[2]
-
-
 def _default_pi_agent_dir() -> Path:
     configured = os.environ.get("PI_AGENT_DIR", "").strip()
     if configured:
@@ -60,81 +63,127 @@ def _default_antigravity_settings_path() -> Path:
     return Path.home() / ".gemini" / "antigravity-cli" / "settings.json"
 
 
+def _detect_shell_name(shell: str | None = None) -> str:
+    raw = (shell or os.environ.get("SHELL", "")).strip()
+    name = Path(raw).name.lower() if raw else ""
+    if name in {"zsh", "bash", "fish"}:
+        return name
+    return "zsh" if sys.platform == "darwin" else "bash"
+
+
+def _default_shell_profile_path(shell_name: str) -> Path:
+    home = Path.home()
+    if shell_name == "zsh":
+        zdotdir = os.environ.get("ZDOTDIR", "").strip()
+        base = Path(zdotdir).expanduser() if zdotdir else home
+        return base / ".zshrc"
+    if shell_name == "fish":
+        return home / ".config" / "fish" / "config.fish"
+    if shell_name == "bash":
+        if sys.platform == "darwin" and (home / ".bash_profile").exists() and not (home / ".bashrc").exists():
+            return home / ".bash_profile"
+        return home / ".bashrc"
+    return home / ".profile"
+
+
+def _atomic_write_text(
+    path: Path,
+    content: str,
+    *,
+    default_mode: int = 0o600,
+    preserve_mode: bool = True,
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = default_mode
+    if preserve_mode:
+        try:
+            mode = path.stat().st_mode & 0o777
+        except OSError:
+            pass
+    temporary = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+    temporary.write_text(content, encoding="utf-8")
+    os.chmod(temporary, mode)
+    temporary.replace(path)
+
+
 def _atomic_write_json(path: Path, data: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    temporary = path.with_suffix(f".tmp-{os.getpid()}")
-    temporary.write_text(
+    _atomic_write_text(
+        path,
         json.dumps(data, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
+        default_mode=0o600,
+        preserve_mode=False,
     )
-    os.chmod(temporary, 0o600)
-    temporary.replace(path)
 
 
 class PiIntegration:
     id = "pi"
-    name = "Pi"
-    summary = "Register Ghostwriter's Pi extension for live unsent-editor injection"
+    name = "Pi (Ctrl+G)"
 
     def __init__(
         self,
         *,
-        repo_root: Path | None = None,
+        profile_path: Path | None = None,
+        shell: str | None = None,
         agent_dir: Path | None = None,
+        editor_command: str = "ghostwriter-pi",
     ) -> None:
-        self.repo_root = (repo_root or _default_repo_root()).expanduser().resolve()
+        self.shell_name = _detect_shell_name(shell)
+        self.profile_path = (
+            profile_path.expanduser()
+            if profile_path is not None
+            else _default_shell_profile_path(self.shell_name)
+        )
         self.agent_dir = (agent_dir or _default_pi_agent_dir()).expanduser()
+        self.editor_command = editor_command
 
-    def _extension_entry(self) -> Path:
-        return self.repo_root / "extensions" / "ghostwriter.ts"
+    @property
+    def summary(self) -> str:
+        return (
+            f"Configure pi to open {self.editor_command} on Ctrl+G via {self.profile_path} "
+            "(without changing global $EDITOR)"
+        )
 
-    def _legacy_symlink(self) -> Path:
-        return self.agent_dir / "extensions" / "ghostwriter.ts"
-
-    def _is_registered_in_settings(self) -> bool:
-        settings_path = self.agent_dir / "settings.json"
-        try:
-            raw = settings_path.read_text(encoding="utf-8")
-            data = json.loads(raw)
-        except (OSError, ValueError):
-            return False
-        if not isinstance(data, dict):
-            return False
-        packages = data.get("packages", [])
-        if not isinstance(packages, list):
-            return False
-        repo_str = str(self.repo_root)
-        for item in packages:
-            source = item if isinstance(item, str) else (
-                item.get("source") if isinstance(item, dict) else None
+    def _managed_block(self) -> str:
+        if self.shell_name == "fish":
+            body = (
+                "function pi --wraps pi\n"
+                f"  env VISUAL={self.editor_command} EDITOR={self.editor_command} command pi $argv\n"
+                "end"
             )
-            if not isinstance(source, str):
-                continue
-            try:
-                if Path(source).expanduser().resolve() == self.repo_root:
-                    return True
-            except OSError:
-                if source == repo_str:
-                    return True
-        return False
+        else:
+            body = (
+                "pi() {\n"
+                f'  VISUAL="{self.editor_command}" EDITOR="{self.editor_command}" command pi "$@"\n'
+                "}"
+            )
+        return f"{_PI_BLOCK_START}\n{body}\n{_PI_BLOCK_END}\n"
+
+    def _read_profile(self) -> str:
+        try:
+            return self.profile_path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return ""
+
+    def _is_configured_in_profile(self) -> bool:
+        content = self._read_profile()
+        return _PI_BLOCK_START in content and _PI_BLOCK_END in content
 
     def detect(self) -> HarnessStatus:
         pi_bin = shutil.which("pi")
-        detected = pi_bin is not None
-        legacy = self._legacy_symlink()
         try:
-            has_legacy = legacy.is_symlink()
+            has_dir = self.agent_dir.is_dir()
         except OSError:
-            has_legacy = False
-        configured = detected and (self._is_registered_in_settings() or has_legacy)
+            has_dir = False
+        detected = pi_bin is not None or has_dir
+        configured = detected and self._is_configured_in_profile()
         if not detected:
             detail = "pi not found on PATH"
-        elif not self._extension_entry().is_file():
-            detail = f"Found {pi_bin}; requires a local Ghostwriter repository checkout"
         elif configured:
-            detail = f"Registered via {pi_bin}"
+            detail = f"Configured in {self.profile_path}"
         else:
-            detail = f"Found {pi_bin} (not configured)"
+            location = pi_bin or str(self.agent_dir)
+            detail = f"Found {location} (not configured)"
         return HarnessStatus(
             id=self.id,
             name=self.name,
@@ -145,57 +194,44 @@ class PiIntegration:
         )
 
     def configure(self) -> str:
-        pi_bin = shutil.which("pi")
-        if pi_bin is None:
-            raise RuntimeError("Pi was not found on PATH")
-        if not self._extension_entry().is_file():
-            raise RuntimeError(
-                f"Pi extension source not found under {self.repo_root}; clone the repo to install it"
-            )
-        legacy = self._legacy_symlink()
-        try:
-            if legacy.is_symlink():
-                legacy.unlink()
-        except OSError:
-            pass
-        result = subprocess.run(
-            [pi_bin, "install", str(self.repo_root)],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=30,
+        existing = self._read_profile()
+        block = self._managed_block()
+        if _PI_BLOCK_PATTERN.search(existing):
+            updated = _PI_BLOCK_PATTERN.sub("\n" + block, existing, count=1).lstrip("\n")
+        else:
+            if not existing:
+                updated = block
+            elif existing.endswith("\n\n"):
+                updated = existing + block
+            elif existing.endswith("\n"):
+                updated = existing + "\n" + block
+            else:
+                updated = existing + "\n\n" + block
+        _atomic_write_text(self.profile_path, updated, default_mode=0o644)
+        return (
+            f"Configured Pi Ctrl+G wrapper in {self.profile_path}. "
+            f"Run `source {self.profile_path}` or open a new shell, then press Ctrl+G inside pi."
         )
-        if result.returncode != 0:
-            detail = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
-            raise RuntimeError(f"pi install failed: {detail}")
-        return "Installed Ghostwriter Pi extension. Restart Pi or run /reload."
 
     def unconfigure(self) -> str:
-        pi_bin = shutil.which("pi")
-        if pi_bin is not None:
-            result = subprocess.run(
-                [pi_bin, "remove", str(self.repo_root)],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=30,
-            )
-            if result.returncode != 0 and self._is_registered_in_settings():
-                detail = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
-                raise RuntimeError(f"pi remove failed: {detail}")
-        legacy = self._legacy_symlink()
-        try:
-            if legacy.is_symlink():
-                legacy.unlink()
-        except OSError:
-            pass
-        return "Removed Ghostwriter Pi extension registration."
+        if not self.profile_path.exists():
+            return f"{self.profile_path} does not exist; nothing to change."
+        existing = self._read_profile()
+        if not _PI_BLOCK_PATTERN.search(existing):
+            return f"No Ghostwriter Pi configuration found in {self.profile_path}."
+        cleaned = _PI_BLOCK_PATTERN.sub("\n", existing)
+        cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip("\n")
+        updated = (cleaned + "\n") if cleaned else ""
+        _atomic_write_text(self.profile_path, updated, default_mode=0o644)
+        return f"Removed Ghostwriter Pi wrapper from {self.profile_path}."
 
 
 class AntigravityIntegration:
     id = "antigravity"
     name = "Antigravity CLI (agy)"
-    summary = 'Set "editor": "ghostwriter-agy" in ~/.gemini/antigravity-cli/settings.json for Ctrl+G'
+    summary = (
+        'Set "editor": "ghostwriter-agy" in ~/.gemini/antigravity-cli/settings.json for Ctrl+G'
+    )
 
     def __init__(
         self,

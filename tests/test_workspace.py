@@ -12,33 +12,31 @@ from ghostwriter.app import GhostwriterApp
 from ghostwriter.config import ConfigStore
 from ghostwriter.file_screens import FileTreeScreen, FolderInput
 from ghostwriter.model import Draft
-from ghostwriter.pi import PiTarget
 from ghostwriter.prompt_screens import FolderSettingsScreen, PromptTemplateScreen
 from ghostwriter.rewrite import ChatSession
 from ghostwriter.rewrite.screens import ReviewDecision, RewriteReviewScreen
-from ghostwriter.targets import Skill
 
 
 def test_settings_migrate_and_preserve_other_keys(tmp_path: Path) -> None:
     legacy = tmp_path / "config.json"
-    original = json.dumps({"ui": {"theme": "nord", "custom": 42}, "skillDirectories": []})
+    original = json.dumps({"ui": {"theme": "sumi-jade", "custom": 42}, "skillDirectories": []})
     legacy.write_text(original)
     store = ConfigStore(tmp_path / "settings.js")
-    assert store.load().ui.theme == "nord"
+    assert store.load().ui.theme == "sumi-jade"
     assert legacy.read_text() == original
-    store.update({"ui.theme": "gruvbox"})
+    store.update({"ui.theme": "velvet-plum"})
     source = store.path.read_text().strip()
     assert source.startswith("export default ") and source.endswith(";")
-    assert json.loads(source[15:-1])["ui"] == {"theme": "gruvbox", "custom": 42}
+    assert json.loads(source[15:-1])["ui"] == {"theme": "velvet-plum", "custom": 42}
     assert store.reload().skill_directories == ()
     store.path.write_text("export default {ui: process.exit()};")
     with pytest.raises(ValueError):
-        store.update({"ui.theme": "nord"})
+        store.update({"ui.theme": "sumi-jade"})
     assert "process.exit" in store.path.read_text()
 
 
 @pytest.mark.asyncio
-async def test_tree_batch_and_folder_search_are_independent_of_target(tmp_path, monkeypatch):
+async def test_tree_batch_and_folder_search_are_independent_of_project_root(tmp_path, monkeypatch):
     project = tmp_path / "project"
     project.mkdir()
     (project / "match.txt").touch()
@@ -48,7 +46,7 @@ async def test_tree_batch_and_folder_search_are_independent_of_target(tmp_path, 
         (folder / name).write_bytes(b"\x89PNG\r\n\x1a\n")
     (folder / "match.txt").touch()
     monkeypatch.chdir(project)
-    app = GhostwriterApp(target_providers=[])
+    app = GhostwriterApp()
     async with app.run_test(size=(120, 40)) as pilot:
         field = app.query_one(FolderInput)
         assert field.value == str(project)
@@ -101,7 +99,7 @@ async def test_tree_navigation_select_folder_and_replace(tmp_path, monkeypatch):
         assert tree.cursor_node.data.path == folder / "new.md"
         await pilot.press("left", "left")
         assert not tree.cursor_node.is_expanded
-        await pilot.click(tree, offset=(6, 2))
+        await pilot.click(tree, offset=(6, 1))
         await pilot.pause()
         assert list(tree.marked) == [folder]
         assert not tree.cursor_node.is_expanded
@@ -122,7 +120,7 @@ async def test_tree_navigation_select_folder_and_replace(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_library_settings_project_global_session_and_hover(tmp_path):
+async def test_library_settings_project_global_and_hover(tmp_path, monkeypatch):
     project = tmp_path / "project"
     global_dir = tmp_path / "shared"
     linked = tmp_path / "links"
@@ -139,9 +137,8 @@ async def test_library_settings_project_global_session_and_hover(tmp_path):
     prompts = tmp_path / "new-prompts"
     prompts.mkdir()
     (prompts / "one.md").write_text("---\nname: one\n---\nBody")
+    monkeypatch.chdir(project)
     app = GhostwriterApp()
-    target = PiTarget(42, "abc", project, tmp_path / "pi.sock", skills=(Skill("live"),))
-    app.target_providers[0].discover_targets = lambda: [target]
     async with app.run_test(size=(130, 46)) as pilot:
         await pilot.press("f2", "c", "u", "s", "enter")
         assert isinstance(app.screen, FolderSettingsScreen)
@@ -151,8 +148,8 @@ async def test_library_settings_project_global_session_and_hover(tmp_path):
         await pilot.pause()
         assert app.config_store.reload().skill_directories == (linked, global_dir)
         app._set_folder(tmp_path)
-        assert [x.name for x in app._available_skills()] == ["local", "shared", "live"]
-        assert [x.scope for x in app._all_skills()] == ["Project", "Global", "Global", "Session"]
+        assert [x.name for x in app._available_skills()] == ["local", "shared"]
+        assert [x.scope for x in app._all_skills()] == ["Project", "Global", "Global"]
         await pilot.press("ctrl+b")
         await pilot.pause()
         assert isinstance(app.screen, PromptTemplateScreen)
@@ -172,12 +169,13 @@ async def test_library_settings_project_global_session_and_hover(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_library_crosses_sections_and_click_only_selects(tmp_path):
+async def test_library_crosses_sections_and_click_only_selects(tmp_path, monkeypatch):
+    for name in ("first", "last"):
+        skill_file = tmp_path / ".agents" / "skills" / name / "SKILL.md"
+        skill_file.parent.mkdir(parents=True)
+        skill_file.write_text(f"---\nname: {name}\ndescription: Desc {name}\n---\nBody")
+    monkeypatch.chdir(tmp_path)
     app = GhostwriterApp()
-    target = PiTarget(
-        42, "abc", tmp_path, tmp_path / "pi.sock", skills=(Skill("first"), Skill("last"))
-    )
-    app.target_providers[0].discover_targets = lambda: [target]
     prompts = app.config.prompt_templates.directory
     (prompts / "one.md").write_text("---\nname: one\n---\nPrompt")
     app.draft = Draft(text="Keep this")
@@ -275,23 +273,21 @@ async def test_selection_copy_rewrite_delete(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_folder_override_follows_session_change_not_refresh(tmp_path):
-    first, second, manual = (tmp_path / name for name in ("first", "second", "manual"))
-    for directory in (first, second, manual):
+async def test_folder_override_persists_across_refresh_and_resets_cleanly(tmp_path, monkeypatch):
+    project, manual = (tmp_path / name for name in ("project", "manual"))
+    for directory in (project, manual):
         directory.mkdir()
-    one = PiTarget(1, "one", first, tmp_path / "one.sock")
-    two = PiTarget(2, "two", second, tmp_path / "two.sock")
+    monkeypatch.chdir(project)
     app = GhostwriterApp()
-    app.target_providers[0].discover_targets = lambda: [one, two]
     async with app.run_test(size=(120, 40)) as pilot:
-        assert app._search_root() == first
+        assert app._search_root() == project
         app._set_folder(manual)
         await pilot.press("ctrl+r")
         assert app._search_root() == manual
-        app.query_one("#target").value = two.selection_id
+        await pilot.click("#reset-folder")
         await pilot.pause()
-        assert app.query_one(FolderInput).value == str(second)
-        assert app._search_root() == second
+        assert app.query_one(FolderInput).value == str(project)
+        assert app._search_root() == project
 
 
 @pytest.mark.asyncio
@@ -333,15 +329,17 @@ async def test_mouse_selection_exposes_actions_without_selecting_all(monkeypatch
     monkeypatch.setattr(
         "ghostwriter.app.copy_to_system_clipboard", lambda text: not copied.append(text)
     )
-    app = GhostwriterApp(target_providers=[])
+    app = GhostwriterApp()
     app.draft = Draft(text="abc def ghi")
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        await pilot.mouse_down("#prompt-editor", offset=(6, 1))
-        await pilot.hover("#prompt-editor", offset=(9, 1))
-        await pilot.mouse_up("#prompt-editor", offset=(9, 1))
+        editor = app.query_one("#prompt-editor")
+        # border-left: thick (1 cell) + padding: 1 2 -> text starts at (3, 1)
+        await pilot.mouse_down(editor, offset=(7, 1))
+        await pilot.hover(editor, offset=(10, 1))
+        await pilot.mouse_up(editor, offset=(10, 1))
         await pilot.pause()
-        assert app.query_one("#prompt-editor").selected_text == "def"
+        assert editor.selected_text == "def"
         assert app.query_one("#copy").display
         await pilot.click("#copy")
         assert copied == ["def"]

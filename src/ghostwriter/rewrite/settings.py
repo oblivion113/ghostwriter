@@ -30,7 +30,7 @@ class ApiSettingsScreen(SettingsPopup[None]):
     def compose_body(self) -> ComposeResult:
         with VerticalScroll(classes="settings-body", can_focus=False):
             yield Static(
-                "Chat Completions-compatible API. Independent of the target session.",
+                "Chat Completions-compatible API for translation and tidying.",
                 classes="dialog-help",
             )
             yield Label("Base URL")

@@ -42,7 +42,7 @@ Preserve every `__GW_*_ATTACHMENT_####__` token exactly once in custom prompts. 
 
 | Section | Options |
 | --- | --- |
-| `ui` | `theme`: textual-dark, nord, gruvbox, catppuccin-mocha, tokyo-night, or rose-pine-moon |
+| `ui` | `theme`: `obsidian-ink` (default), `sumi-jade`, `velvet-plum`, or `parchment` (light). Older theme names migrate automatically on load. |
 | `promptTemplates` | `directory`: folder of Markdown templates; defaults to `prompts` beside the config |
 | `skillDirectories` | Ordered array of global skill folders. An empty array disables global disk discovery. |
 | `fileSearch` | `includeHidden`, `skipDirectories`, `ignoreFiles`, `searchRoots`, `priorityDirectories`, `excludePatterns`, `excludePaths`, `respectGitignore`, `maxDepth`, `maxIndexedFiles`, `indexer`, `systemSearch`, `systemSearchRoots`, `fzfOptions`, `useGlobalFzfOptions` |
@@ -62,13 +62,13 @@ Review these changes for correctness and missing tests.
 
 **Settings → Customize folders** accepts a prompt directory and one global skill directory per line. Paths may start with `~`. Point each skills entry at a folder containing `<name>/SKILL.md`, or at a single skill folder. The defaults are Pi's `$PI_AGENT_DIR/skills` (normally `~/.pi/agent/skills`) and Antigravity CLI's `~/.gemini/config/skills`. Missing folders are skipped. To use a dotfiles collection directly, add its `skills` directory. Symlinks to the same file are read once.
 
-The library checks `.pi/skills`, `.agents/skills`, and `.agent/skills` from the **target project** up to the repository root, then the global list. The nearest project definition wins by name. Live commands published by the session fill in missing names, even when global disk discovery is disabled. Ghostwriter does not change the harness's own skill configuration. A command listed only by the session has no local frontmatter to show.
+The library checks `.pi/skills`, `.agents/skills`, and `.agent/skills` from the **project root** up to the repository root, then the global list. The nearest project definition wins by name. Ghostwriter does not change any harness's own skill configuration.
 
 `disable-model-invocation: true` marks a user-only skill. `user-invocable: false` or `disable-slash-command: true` keeps a skill visible for inspection but removes it from `/skill:` completion and prevents insertion. Use `Ctrl+R` to rescan after changing Markdown files.
 
 ### File search scope and ranking
 
-The **Files** folder controls the tree and `@` ranking. It does not change project skill discovery or how paths resolve in copied or injected prompts. For example, picking a screenshot outside the project inserts an absolute path.
+The **Files** folder controls the tree and `@` ranking. It does not change project skill discovery or how paths resolve in copied or returned prompts. For example, picking a screenshot outside the project inserts an absolute path.
 
 - `indexer`: `"auto"` (tries `fd`, then `rg --files`, then an `os.scandir` Python walk), `"fd"`, `"rg"`, or `"python"`.
 - `searchRoots`: ordered list of extra directories indexed alongside the Files folder. Matches in that folder rank ahead of `searchRoots[0]`, which ranks ahead of `searchRoots[1]`, and so on.

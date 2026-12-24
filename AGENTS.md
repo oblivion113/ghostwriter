@@ -4,4 +4,4 @@ Agents may edit the user's `settings.js` directly when asked to change preferenc
 
 Keep the `export default { ... };` wrapper and use strict JSON inside it. Ghostwriter reads data, not executable code. Change only the requested keys and preserve unrelated settings. Never print API keys or commit user configuration. See [configuration](docs/configuration.md) for field names. **Settings → Refresh** applies manual edits.
 
-For code changes, start with [the repository map](docs/agent-reference.md). Run `./scripts/check` with isolated test state. Do not use live sessions or API credentials for tests. Injection must never submit a prompt.
+For code changes, start with [the repository map](docs/agent-reference.md). Run `./scripts/check` with isolated test state. Do not use live API credentials for tests. Returning from `$EDITOR` mode must write only to the supplied temporary file and never submit a prompt.

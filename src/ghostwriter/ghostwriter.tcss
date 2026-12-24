@@ -1,7 +1,9 @@
 Screen {
-    background: #101318;
-    color: #d7dbe2;
+    background: $gw-canvas;
+    color: $gw-ink;
 }
+
+/* Main workspace layout */
 
 #workspace {
     height: 1fr;
@@ -10,18 +12,38 @@ Screen {
 
 #editor-pane {
     width: 3fr;
-    min-width: 56;
+    min-width: 54;
     min-height: 9;
 }
 
-#prompt-header, #folder-row {
+#prompt-header,
+#folder-row,
+#attachments-header,
+#preview-header {
     height: 1;
+}
+
+#prompt-header {
+    margin-bottom: 0;
 }
 
 #progress {
     width: 1fr;
+    height: 1;
     text-align: right;
-    color: #9199a6;
+    color: $gw-muted;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+    padding-left: 2;
+}
+
+#progress.active-status {
+    color: $primary;
+    text-style: bold;
+}
+
+.narrow #progress.idle-hint {
+    display: none;
 }
 
 #prompt-region {
@@ -29,9 +51,11 @@ Screen {
     min-height: 3;
 }
 
+/* Drag splitters */
+
 #width-handle,
 #height-handle {
-    color: #303640;
+    color: $gw-hairline;
     pointer: pointer;
 }
 
@@ -47,38 +71,52 @@ Screen {
 
 #width-handle:hover,
 #height-handle:hover {
-    color: #8d97a6;
+    color: $primary;
 }
+
+/* Side pane (Attachments + Preview) */
 
 #side-pane {
     width: 1fr;
     min-width: 30;
     height: 1fr;
     padding-left: 1;
+    scrollbar-size-vertical: 1;
 }
 
 .section-title {
-    color: $primary;
+    color: $gw-muted;
     text-style: bold;
     height: 1;
 }
 
+#attachments-title {
+    width: 1fr;
+}
+
+/* Writing canvas */
+
 #prompt-editor {
     height: 1fr;
-    border: round #343b46;
-    background: #14181e;
-    color: #ffffff;
+    border: none;
+    border-left: heavy $gw-border;
+    background: $gw-surface;
+    color: $gw-ink;
     overflow-x: hidden;
     overflow-y: auto;
+    padding: 1 2;
+}
+
+.short #prompt-editor {
     padding: 0 1;
 }
 
 #prompt-editor:focus {
-    border: round #8d97a6;
+    border-left: heavy $primary;
 }
 
 PromptTextArea .prompt-attachment {
-    color: $primary;
+    color: $secondary;
     text-style: bold;
 }
 
@@ -92,11 +130,25 @@ PromptTextArea .prompt-template {
     text-style: bold;
 }
 
+/* Floating completion menu */
+
 #prompt-completions {
     height: 8;
     margin-top: 1;
-    border: round #8d97a6;
-    background: #14181e;
+    border: round $primary;
+    background: $gw-panel;
+    color: $gw-ink;
+    scrollbar-size-vertical: 1;
+}
+
+#prompt-completions > .option-list--option-highlighted {
+    background: $gw-table-cursor-bg;
+    color: $gw-ink;
+    text-style: bold;
+}
+
+#prompt-completions > .option-list--option-hover {
+    background: $gw-panel-hover;
 }
 
 .short #prompt-completions {
@@ -105,6 +157,8 @@ PromptTextArea .prompt-template {
     max-height: 8;
     margin-top: 0;
 }
+
+/* Action toolbars */
 
 #actions {
     height: 1;
@@ -118,11 +172,13 @@ PromptTextArea .prompt-template {
     height: 1;
 }
 
-#inject {
+#deliver {
     margin-right: 0;
 }
 
-.selection-action, #actions.selecting #select-all,
+.selection-action,
+#actions.selecting #select-all,
+#actions.selecting #quick-rewrite-btn,
 .narrow #actions.selecting #prompts {
     display: none;
 }
@@ -131,12 +187,8 @@ PromptTextArea .prompt-template {
     display: block;
 }
 
-#files-panel {
-    margin-top: 1;
-    height: auto;
-}
-
-.narrow #actions .tool-button {
+.narrow #actions .tool-button,
+.narrow #actions .ghost-button {
     min-width: 0;
 }
 
@@ -144,53 +196,72 @@ PromptTextArea .prompt-template {
     display: none;
 }
 
-#folder-name {
-    margin-bottom: 1;
-}
-
-#folder-path {
-    width: 1fr;
-    margin-right: 1;
-    background: #1d242d;
-    color: #c5cedb;
-}
-
-#folder-path:focus {
-    background: #303b49;
-    color: #ffffff;
-}
-
-.short #actions, .short #files-panel {
-    margin-top: 0;
-}
-
-.short #folder-name {
-    margin-bottom: 0;
-}
+/* Button hierarchy (100% theme-driven) */
 
 .tool-button {
     width: auto;
-    min-width: 7;
+    min-width: 5;
     height: 1;
     line-pad: 1;
     margin-right: 1;
     border: none;
-    background: $primary;
-    color: $button-color-foreground;
+    content-align: center middle;
+    background: $gw-btn-bg;
+    color: $gw-btn-fg;
     text-style: none;
 }
 
 .tool-button:hover,
 .tool-button:focus {
-    background: $primary-lighten-1;
-    color: $button-color-foreground;
+    background: $gw-btn-hover-bg;
+    color: $primary;
+    text-style: bold;
+}
+
+.ghost-button {
+    width: auto;
+    min-width: 5;
+    height: 1;
+    line-pad: 1;
+    margin-right: 1;
+    border: none;
+    content-align: center middle;
+    background: transparent;
+    color: $gw-muted;
+    text-style: none;
+}
+
+.ghost-button:hover,
+.ghost-button:focus {
+    background: $gw-btn-bg;
+    color: $gw-ink;
     text-style: bold;
 }
 
 .primary-action {
-    background: #94d6b2;
-    color: #101b18;
+    background: $gw-primary-bg;
+    color: $gw-primary-fg;
+    text-style: bold;
+}
+
+.primary-action:hover,
+.primary-action:focus {
+    background: $primary-lighten-1;
+    color: $gw-primary-fg;
+    text-style: bold;
+}
+
+.danger-action {
+    background: $gw-btn-bg;
+    color: $error;
     text-style: none;
+}
+
+.danger-action:hover,
+.danger-action:focus {
+    background: $error;
+    color: $gw-primary-fg;
+    text-style: bold;
 }
 
 .icon-button {
@@ -199,26 +270,88 @@ PromptTextArea .prompt-template {
     margin-right: 0;
 }
 
-#target-row {
-    height: 3;
-    margin-bottom: 1;
-    align-vertical: top;
+/* Workspace and Files strip */
+
+#files-panel {
+    margin-top: 1;
+    padding-top: 0;
+    border-top: solid $gw-hairline;
+    height: auto;
 }
 
-#target {
+#folder-name {
+    margin-bottom: 0;
+}
+
+#folder-row {
+    margin-top: 0;
+}
+
+#folder-path {
     width: 1fr;
-    height: 3;
     margin-right: 1;
-    border: round #2d333d;
-    background: #14181e;
+    background: $gw-surface;
+    color: $gw-ink;
+    border: none;
 }
 
-#target SelectCurrent {
-    background: transparent;
+#folder-path:focus {
+    background: $gw-panel-hover;
+    color: $gw-ink;
+}
+
+.short #actions {
+    margin-top: 0;
+}
+
+.short #files-panel {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: none;
+}
+
+.short #folder-row {
+    margin-top: 0;
+}
+
+/* Attachments and Preview cards */
+
+#attachments {
+    height: 9;
+    margin-top: 0;
+    border: none;
+    border-left: solid $gw-border;
+    background: $gw-surface;
+    color: $gw-ink;
+    overflow-x: hidden;
+    scrollbar-size-vertical: 1;
+    scrollbar-size-horizontal: 0;
+}
+
+#attachments:focus {
+    border-left: solid $secondary;
+    background-tint: 0%;
+}
+
+#attachments > .datatable--header {
+    background: $gw-panel;
+    color: $gw-muted;
+    text-style: bold;
+}
+
+#attachments > .datatable--cursor {
+    background: $gw-table-cursor-bg;
+    color: $gw-ink;
+    text-style: bold;
+}
+
+#attachments > .datatable--hover {
+    background: $gw-panel-hover;
 }
 
 #attachment-actions {
     height: 1;
+    margin-top: 1;
     margin-bottom: 1;
 }
 
@@ -226,48 +359,96 @@ PromptTextArea .prompt-template {
     min-width: 6;
 }
 
-#attachments {
-    height: 9;
-    border: round #2d333d;
-    background: transparent;
-}
-
-#attachments:focus {
-    background-tint: 0%;
+#preview-header {
+    margin-bottom: 0;
 }
 
 #preview-path {
-    height: auto;
-    max-height: 3;
-    margin-bottom: 1;
-    color: #737c89;
+    width: 1fr;
+    height: 1;
+    text-align: right;
+    color: $gw-muted;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+    padding-left: 1;
 }
 
 #preview-message,
 #text-preview {
     height: 1fr;
-    min-height: 12;
+    min-height: 10;
     width: 1fr;
-    border: round #2d333d;
+    border: none;
+    border-left: solid $gw-border;
+    background: $gw-surface;
+    scrollbar-size: 1 1;
 }
 
 #preview-message {
     content-align: center middle;
-    color: #737c89;
+    color: $gw-muted;
+    padding: 1 2;
 }
 
 #text-preview {
-    background: #14181e;
+    color: $gw-ink;
+    padding: 0 1;
 }
 
-#file-tree, #skill-paths {
+#text-preview:focus {
+    border-left: solid $primary;
+}
+
+/* Inputs and Selects in dialogs */
+
+Input,
+Select > SelectCurrent {
+    background: $gw-surface;
+    color: $gw-ink;
+    border: round $gw-border;
+}
+
+Input:focus,
+Select:focus > SelectCurrent {
+    border: round $primary;
+}
+
+Input.-textual-compact {
+    border: none;
+    border-left: solid $gw-border;
+    padding: 0 1;
+}
+
+Input.-textual-compact:focus {
+    border: none;
+    border-left: solid $primary;
+    background: $gw-panel-hover;
+}
+
+#folder-path,
+#folder-path:focus {
+    border: none;
+    padding: 0 1;
+}
+
+/* File tree and Skill paths */
+
+#file-tree,
+#skill-paths {
     height: 1fr;
-    border: round #343b46;
-    background: #101318;
+    border: none;
+    border-left: solid $gw-border;
+    background: $gw-surface;
+    color: $gw-ink;
+}
+
+#file-tree:focus,
+#skill-paths:focus {
+    border-left: solid $primary;
 }
 
 .tree-hint {
-    color: #a4afbc;
+    color: $gw-muted;
     height: auto;
     margin-top: 1;
 }
@@ -276,18 +457,20 @@ PromptTextArea .prompt-template {
     margin-bottom: 1;
 }
 
+/* Modal overlays and dialogs */
+
 RewriteConfigScreen,
 RewriteReviewScreen,
 SettingsPopup {
     align: center middle;
-    background: #05070aaa;
+    background: $gw-scrim;
 }
 
 .settings-dialog {
     width: 84%;
     max-width: 156;
     height: 82%;
-    background: #14181e;
+    background: $gw-panel;
     border: round $primary;
     padding: 1 2;
 }
@@ -299,7 +482,7 @@ SettingsPopup {
 }
 
 .settings-menu-popup .settings-dialog {
-    max-height: 34;
+    max-height: 32;
 }
 
 .settings-menu-popup.settings-compact .settings-dialog {
@@ -337,12 +520,22 @@ SettingsPopup.ghostwriter-suspended .settings-dialog {
 #keymap-scroll,
 .settings-body {
     height: 1fr;
-    background: #101318;
+    background: $gw-surface;
+    color: $gw-ink;
     scrollbar-size-vertical: 1;
 }
 
 #settings-choices > .option-list--option {
     padding: 0 1 1 1;
+}
+
+#settings-choices > .option-list--option-highlighted {
+    background: $gw-table-cursor-bg;
+    color: $gw-ink;
+}
+
+#settings-choices > .option-list--option-hover {
+    background: $gw-panel-hover;
 }
 
 .settings-compact #settings-choices > .option-list--option {
@@ -352,23 +545,26 @@ SettingsPopup.ghostwriter-suspended .settings-dialog {
 #keymap-table {
     width: 100%;
     height: auto;
-    padding: 0 1;
+    padding: 1 1;
 }
 
 #rewrite-config-dialog,
 #rewrite-review-dialog {
     width: 88;
     max-width: 92%;
-    background: #14181e;
-    border: round #8d97a6;
+    background: $gw-panel;
+    border: round $primary;
     padding: 1 2;
 }
 
-#prompt-template-list, #skill-list {
+/* Skills & Prompts library */
+
+#prompt-template-list,
+#skill-list {
     height: 1fr;
     text-wrap: nowrap;
     text-overflow: ellipsis;
-    background: #101318;
+    background: $gw-surface;
     scrollbar-size-vertical: 1;
 }
 
@@ -393,31 +589,37 @@ LibraryList > .option-list--option {
 
 LibraryList:focus > .option-list--option-highlighted,
 LibraryList > .option-list--option-highlighted {
-    color: #ffffff;
-    background: #294756;
+    color: $gw-ink;
+    background: $gw-table-cursor-bg;
     text-style: none;
 }
 
 LibraryList > .option-list--option-hover {
-    background: #222d38;
+    background: $gw-panel-hover;
 }
 
-#prompts-title { color: #ebc880; }
-#skills-title { color: #91d7ae; }
+#prompts-title {
+    color: $warning;
+}
 
-#prompt-template-empty, #skill-empty {
+#skills-title {
+    color: $success;
+}
+
+#prompt-template-empty,
+#skill-empty {
     height: auto;
-    color: #9199a6;
+    color: $gw-muted;
 }
 
 #metadata-scroll {
     height: 24%;
     min-height: 4;
     max-height: 11;
-    border-top: solid #57788c;
-    border-title-color: #b4d7e6;
+    border-top: solid $gw-border;
+    border-title-color: $primary;
     border-title-style: bold;
-    background: #19212b;
+    background: $gw-surface;
     padding: 0 1;
     scrollbar-size-vertical: 1;
 }
@@ -431,6 +633,8 @@ SettingsPopup .dialog-actions {
     scrollbar-size-horizontal: 0;
 }
 
+/* Integrations and Rewrite dialogs */
+
 #rewrite-config-dialog {
     height: auto;
     max-height: 95%;
@@ -443,8 +647,18 @@ SettingsPopup .dialog-actions {
 
 .integration-detail {
     height: auto;
-    color: #9199a6;
+    color: $gw-muted;
     margin-left: 4;
+    margin-bottom: 1;
+}
+
+.integration-note {
+    height: auto;
+    color: $gw-muted;
+    background: $gw-panel;
+    border-left: solid $primary;
+    padding: 1 2;
+    margin-top: 1;
     margin-bottom: 1;
 }
 
@@ -454,14 +668,14 @@ SettingsPopup .dialog-actions {
 
 .dialog-title {
     height: 1;
-    color: #d7dbe2;
+    color: $primary;
     text-style: bold;
     margin-bottom: 1;
 }
 
 .dialog-help {
     height: auto;
-    color: #9199a6;
+    color: $gw-muted;
     margin-bottom: 1;
 }
 
@@ -492,13 +706,21 @@ SettingsPopup .dialog-actions {
 
 #rewrite-result {
     height: 1fr;
-    border: round #343b46;
+    border: none;
+    border-left: solid $gw-border;
+    background: $gw-surface;
     margin: 1 0;
+}
+
+#rewrite-result:focus {
+    border-left: solid $primary;
 }
 
 #rewrite-feedback {
     margin-top: 1;
 }
+
+/* Responsive stacked layout */
 
 Screen.stacked #workspace {
     layout: vertical;

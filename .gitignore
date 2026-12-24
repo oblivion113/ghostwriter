@@ -8,9 +8,8 @@ wheels/
 .pytest_cache/
 .ruff_cache/
 
-# Virtual environments and Node dependencies
+# Virtual environments
 .venv/
-node_modules/
 
 # Local task notes
 prompt.txt

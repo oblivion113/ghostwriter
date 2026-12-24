@@ -8,9 +8,9 @@ usage() {
   cat <<'EOF'
 Usage: ./scripts/setup [options]
 
-Install Ghostwriter (ghostwriter, ghostwriter-agy, ghostwriter-edit) and
-optionally configure detected coding-tool integrations (Pi, Antigravity CLI).
-Nothing is configured for external tools unless you explicitly opt in.
+Install Ghostwriter (ghostwriter, ghostwriter-pi, ghostwriter-agy, ghostwriter-edit)
+and optionally configure detected coding-tool integrations (Pi, Antigravity CLI) for
+Ctrl+G external editor mode. Nothing is modified for external tools unless you opt in.
 
 Options:
   --list                Detect installed harnesses and print their status without changing anything
@@ -68,31 +68,19 @@ if [[ "$list_only" -eq 1 ]]; then
   exit 0
 fi
 
-printf 'Installing Ghostwriter CLI commands (ghostwriter, ghostwriter-agy, ghostwriter-edit)...\n'
+printf 'Installing Ghostwriter CLI commands (ghostwriter, ghostwriter-pi, ghostwriter-agy, ghostwriter-edit)...\n'
 uv tool install --force --editable "$root"
 
 if [[ "$skip_integrations" -eq 1 ]]; then
   printf '\nSetup complete. Start Ghostwriter with: ghostwriter\n'
-  printf 'Configure tool integrations anytime from Settings -> Configure integrations.\n'
+  printf 'Configure tool integrations anytime with ./scripts/setup --with pi --with antigravity\n'
+  printf 'or inside Ghostwriter via Settings -> Configure integrations.\n'
   exit 0
 fi
 
-configure_one() {
-  local harness_id="$1"
-  if [[ "$harness_id" == "pi" ]] && command -v npm >/dev/null 2>&1; then
-    if [[ ! -d "$root/node_modules" ]]; then
-      printf 'Installing TypeScript dependencies for Pi extension...\n'
-      npm ci
-    fi
-    printf 'Building Pi extension...\n'
-    npm run build
-  fi
-  run_integrations configure "$harness_id"
-}
-
 if [[ "${#selected_harnesses[@]}" -gt 0 ]]; then
   for harness_id in "${selected_harnesses[@]}"; do
-    configure_one "$harness_id"
+    run_integrations configure "$harness_id"
   done
   printf '\nSetup complete. Start Ghostwriter with: ghostwriter\n'
   exit 0
@@ -103,7 +91,7 @@ run_integrations list
 
 if [[ ! -t 0 ]]; then
   printf '\nNon-interactive shell detected; skipping automatic harness configuration.\n'
-  printf 'Re-run with --with <id> (for example: ./scripts/setup --with antigravity) or use Settings -> Configure integrations.\n'
+  printf 'Re-run with --with <id> (for example: ./scripts/setup --with pi --with antigravity) or use Settings -> Configure integrations.\n'
   exit 0
 fi
 
@@ -112,7 +100,6 @@ while IFS=$'\t' read -r harness_id harness_name detected configured summary; do
   [[ -n "$harness_id" ]] && mapfile_entries+=("$harness_id"$'\t'"$harness_name"$'\t'"$detected"$'\t'"$configured"$'\t'"$summary")
 done < <(
   uv run python -c '
-import json
 from ghostwriter.integrations import detect_integrations
 for _, status in detect_integrations():
     print(f"{status.id}\t{status.name}\t{int(status.detected)}\t{int(status.configured)}\t{status.summary}")
@@ -134,7 +121,7 @@ for entry in "${mapfile_entries[@]}"; do
   fi
   case "$reply" in
     y|Y|yes|YES)
-      configure_one "$harness_id"
+      run_integrations configure "$harness_id"
       ;;
     *)
       printf 'Skipped %s.\n' "$harness_name"

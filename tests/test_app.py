@@ -8,16 +8,15 @@ import pytest
 from textual import events
 from textual._cells import cell_len
 from textual.containers import VerticalScroll
-from textual.widgets import Input, OptionList, Select, Static
-from textual.widgets._select import InvalidSelectValueError
+from textual.widgets import Input, OptionList, Static
 
 from ghostwriter.app import GhostwriterApp
 from ghostwriter.config import ConfigStore, GhostwriterConfig, PromptTemplateConfig
 from ghostwriter.model import Draft
-from ghostwriter.pi import PiSkill, PiTarget
 from ghostwriter.prompt_screens import PromptTemplateScreen
 from ghostwriter.settings_screens import KeymapScreen, SettingsMenu
 from ghostwriter.storage import DraftStore
+from ghostwriter.themes import get_palette
 
 
 @pytest.mark.asyncio
@@ -106,7 +105,6 @@ async def test_large_dictation_paste_survives_edit_and_resize(
     app = GhostwriterApp(config_store=ConfigStore(tmp_path / "config.json"))
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
-    app.target_providers[0].discover_targets = list
 
     async with app.run_test(size=(120, 40)) as pilot:
         app.post_message(events.Paste(text))
@@ -291,56 +289,16 @@ async def test_prompt_tab_indents_by_two_spaces_without_losing_focus(tmp_path: P
 
 
 @pytest.mark.asyncio
-async def test_target_sessions_use_a_collapsed_select(tmp_path: Path) -> None:
+async def test_target_session_and_top_banner_are_absent(tmp_path: Path) -> None:
     app = GhostwriterApp()
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
-    targets = [
-        PiTarget(
-            pid=pid,
-            session_id=f"abcdef{pid}",
-            session_name=name,
-            cwd=tmp_path / name.lower(),
-            socket_path=tmp_path / f"{pid}.sock",
-            provider="anthropic",
-            model_id="claude-sonnet",
-            thinking_level="high",
-        )
-        for pid, name in ((42, "Refactor"), (43, "Review"))
-    ]
-    app.target_providers[0].discover_targets = lambda: targets  # type: ignore[method-assign]
 
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        target_select = app.query_one("#target", Select)
-
-        assert target_select.value == targets[0].selection_id
-        assert not target_select.expanded
-        assert app._selected_target() == targets[0]
-        with pytest.raises(InvalidSelectValueError):
-            target_select.value = Select.NULL
-
-        target_select.value = targets[1].selection_id
-        await pilot.pause()
-        assert app._selected_target() == targets[1]
-
-
-@pytest.mark.asyncio
-async def test_target_select_has_a_disabled_empty_state(tmp_path: Path) -> None:
-    app = GhostwriterApp()
-    app.draft = Draft(text="")
-    app.store = DraftStore(tmp_path / "draft.json")
-    app.target_providers[0].discover_targets = list  # type: ignore[method-assign]
-
-    async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        target_select = app.query_one("#target", Select)
-
-        assert target_select.disabled
-        assert target_select.value == app.NO_TARGET_ID
-        assert app._selected_target() is None
-        with pytest.raises(InvalidSelectValueError):
-            target_select.value = Select.NULL
+        assert not app.query("#target, #target-row, #masthead, #brand-bar")
+        assert app.query_one("#editor-pane").region.y == 0
+        assert app.query_one("#deliver").label.plain == "Copy"
 
 
 @pytest.mark.asyncio
@@ -361,20 +319,22 @@ async def test_narrow_side_pane_scrolls_to_hidden_controls(tmp_path: Path) -> No
 
 
 @pytest.mark.asyncio
-async def test_slash_completion_routes_to_skills_and_prompts(tmp_path: Path) -> None:
+async def test_slash_completion_routes_to_skills_and_prompts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     prompts = tmp_path / "prompts"
     prompts.mkdir()
     (prompts / "review.md").write_text(
         "---\nname: review\ndescription: Review carefully\n---\nReview this.",
         encoding="utf-8",
     )
-    target = PiTarget(
-        pid=42,
-        session_id="abcdef123456",
-        cwd=tmp_path,
-        socket_path=tmp_path / "pi.sock",
-        skills=(PiSkill("teaching", "Explains concepts for beginners."),),
+    skill_file = tmp_path / ".pi" / "skills" / "teaching" / "SKILL.md"
+    skill_file.parent.mkdir(parents=True)
+    skill_file.write_text(
+        "---\nname: teaching\ndescription: Explains concepts for beginners.\n---\nBody",
+        encoding="utf-8",
     )
+    monkeypatch.chdir(tmp_path)
     config_store = ConfigStore(tmp_path / "config.json")
     config_store.save(
         GhostwriterConfig(
@@ -384,7 +344,6 @@ async def test_slash_completion_routes_to_skills_and_prompts(tmp_path: Path) -> 
     app = GhostwriterApp(config_store=config_store)
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
-    app.target_providers[0].discover_targets = lambda: [target]  # type: ignore[method-assign]
 
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
@@ -395,7 +354,7 @@ async def test_slash_completion_routes_to_skills_and_prompts(tmp_path: Path) -> 
         await pilot.press("/")
         await pilot.pause()
         assert [option.prompt.plain for option in options.options] == [
-            "/skill:\nBrowse project, global, and session Skills",
+            "/skill:\nBrowse project and global Skills",
             "/prompt:\nBrowse Prompt templates",
         ]
 
@@ -421,21 +380,23 @@ async def test_slash_completion_routes_to_skills_and_prompts(tmp_path: Path) -> 
 
 
 @pytest.mark.asyncio
-async def test_skill_completion_works_mid_prompt_and_styles_inserted_token(tmp_path: Path) -> None:
-    target = PiTarget(
-        pid=42,
-        session_id="abcdef123456",
-        cwd=tmp_path,
-        socket_path=tmp_path / "pi.sock",
-        skills=(
-            PiSkill("blueprint", "Explains why a codebase works well.\nUse for analysis."),
-            PiSkill("teaching", "Explains concepts for beginners."),
-        ),
-    )
+async def test_skill_completion_works_mid_prompt_and_styles_inserted_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, desc in (
+        ("blueprint", "Explains why a codebase works well. Use for analysis."),
+        ("teaching", "Explains concepts for beginners."),
+    ):
+        skill_file = tmp_path / ".agents" / "skills" / name / "SKILL.md"
+        skill_file.parent.mkdir(parents=True)
+        skill_file.write_text(
+            f"---\nname: {name}\ndescription: {desc}\n---\nBody",
+            encoding="utf-8",
+        )
+    monkeypatch.chdir(tmp_path)
     app = GhostwriterApp()
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
-    app.target_providers[0].discover_targets = lambda: [target]  # type: ignore[method-assign]
 
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
@@ -678,7 +639,7 @@ async def test_prompt_refresh_discovers_templates_created_after_launch(
             encoding="utf-8",
         )
 
-        app.action_refresh_targets()
+        app.action_refresh_workspace()
 
         assert [template.name for template in app.prompt_templates] == ["new"]
 
@@ -822,7 +783,7 @@ async def test_at_completion_attaches_project_directory(tmp_path: Path) -> None:
         )
 
 
-def test_settings_omit_textual_layout_commands_and_offer_comfortable_themes() -> None:
+def test_settings_omit_textual_layout_commands_and_offer_signature_themes() -> None:
     app = GhostwriterApp()
 
     command_titles = {
@@ -832,8 +793,8 @@ def test_settings_omit_textual_layout_commands_and_offer_comfortable_themes() ->
     assert command_titles.isdisjoint({"Screenshot", "Keys", "Maximize", "Minimize"})
     assert {"Open config", "Refresh", "Theme", "Quit", "Customize folders"} <= command_titles
     assert "Keymap" not in command_titles
-    assert set(app.available_themes) == set(app.COMFORTABLE_THEMES)
-    assert all(theme.dark for theme in app.available_themes.values())
+    assert set(app.available_themes) == set(app.SIGNATURE_THEMES)
+    assert app.theme == "obsidian-ink"
 
 
 @pytest.mark.asyncio
@@ -842,16 +803,16 @@ async def test_theme_picker_opens_on_current_theme(tmp_path: Path) -> None:
     app.store = DraftStore(tmp_path / "draft.json")
 
     async with app.run_test() as pilot:
-        app.theme = "nord"
+        app.theme = "sumi-jade"
         await pilot.press("f2", "down", "enter")
         assert isinstance(app.screen, SettingsMenu)
         assert app.screen.dialog_title == "Theme"
-        assert app.screen.commands[0].title == "nord"
-        app.screen.query_one(Input).value = "gruvbox"
+        assert app.screen.commands[0].title == "Sumi Jade"
+        app.screen.query_one(Input).value = "Parchment"
         await pilot.press("enter")
         assert isinstance(app.screen, SettingsMenu)
         assert app.screen.dialog_title == "Settings"
-        assert app.theme == "gruvbox"
+        assert app.theme == "parchment"
         await pilot.press("escape")
         assert app.screen is app.default_screen
 
@@ -863,12 +824,12 @@ async def test_selected_theme_is_saved_and_restored(tmp_path: Path) -> None:
     app.store = DraftStore(tmp_path / "draft.json")
 
     async with app.run_test() as pilot:
-        app.theme = "rose-pine-moon"
+        app.theme = "velvet-plum"
         await pilot.pause()
 
-    assert config_store.reload().ui.theme == "rose-pine-moon"
+    assert config_store.reload().ui.theme == "velvet-plum"
     restored = GhostwriterApp(config_store=config_store)
-    assert restored.theme == "rose-pine-moon"
+    assert restored.theme == "velvet-plum"
 
 
 @pytest.mark.asyncio
@@ -925,11 +886,11 @@ async def test_settings_controls_and_dismissal(tmp_path: Path) -> None:
         editor_pane = app.query_one("#editor-pane")
         editor = app.query_one("#prompt-editor")
 
-        assert not app.query("#top-bar, #api-settings, #save, Header")
+        assert not app.query("#top-bar, #api-settings, #save, #masthead, Header")
         assert "ctrl+s" not in app.active_bindings
         assert editor_pane.region.y == 0
         assert settings.label.plain == "Settings"
-        assert app.query_one("#inject").region.right == editor_pane.region.right
+        assert app.query_one("#deliver").region.right == editor_pane.region.right
         assert settings.region.y == app.query_one("#select-all").region.y
         assert not app.query("#clear, #add-attachment, #status, Footer")
         assert not app.query_one("#copy").display
@@ -948,7 +909,7 @@ async def test_settings_controls_and_dismissal(tmp_path: Path) -> None:
             assert app.screen is app.default_screen
             assert app.focused is editor
 
-        app.action_refresh_targets = lambda: refreshed.append(True)  # type: ignore[method-assign]
+        app.action_refresh_workspace = lambda: refreshed.append(True)  # type: ignore[method-assign]
         commands = {command.title: command for command in app.get_system_commands(app.screen)}
         commands["Open config"].callback()
         commands["Refresh"].callback()
@@ -993,7 +954,7 @@ async def test_settings_and_keymap_resize_and_scroll_without_reflowing_editor(tm
         assert choices.scroll_y > 0
         await pilot.press("escape")
         assert app.default_screen.has_class("stacked")
-        assert app.query_one("#inject").region.right == editor_pane.region.right
+        assert app.query_one("#deliver").region.right == editor_pane.region.right
         assert app.query_one("#folder-row").region.bottom <= editor_pane.region.bottom
         await pilot.click("#help")
         await pilot.pause()
@@ -1025,7 +986,6 @@ async def test_refresh_command_rebuilds_file_index(tmp_path: Path) -> None:
     app = GhostwriterApp(config_store=ConfigStore(tmp_path / "config.json"))
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
-    app.target_providers[0].discover_targets = list  # type: ignore[method-assign]
 
     async with app.run_test(size=(120, 40)):
         app._project_root = lambda: tmp_path
@@ -1046,34 +1006,28 @@ async def test_refresh_command_rebuilds_file_index(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_prompt_text_stays_white_across_themes(tmp_path: Path) -> None:
+async def test_all_surfaces_and_buttons_stay_consistent_across_themes(tmp_path: Path) -> None:
     app = GhostwriterApp(config_store=ConfigStore(tmp_path / "config.json"))
     app.draft = Draft(text="Plain text")
     app.store = DraftStore(tmp_path / "draft.json")
 
     async with app.run_test(size=(120, 40)) as pilot:
         editor = app.query_one("#prompt-editor")
-        for theme in app.COMFORTABLE_THEMES:
-            app.theme = theme
+        deliver = app.query_one("#deliver")
+        secondary_btn = app.query_one("#select-all")
+        for theme_name in app.SIGNATURE_THEMES:
+            app.theme = theme_name
             await pilot.pause()
-            assert editor.styles.color.hex == "#FFFFFF"
+            palette = get_palette(theme_name)
 
-
-@pytest.mark.asyncio
-async def test_theme_colors_accent_controls_without_tinting_content_panels(tmp_path: Path) -> None:
-    app = GhostwriterApp(config_store=ConfigStore(tmp_path / "config.json"))
-    app.store = DraftStore(tmp_path / "draft.json")
-
-    async with app.run_test(size=(120, 40)) as pilot:
-        for theme in app.COMFORTABLE_THEMES:
-            app.theme = theme
-            await pilot.pause()
-            primary = app.current_theme.primary
-
-            assert app.query_one(".section-title").styles.color.hex == primary.upper()
-            assert app.query_one(".tool-button").styles.background.hex == primary.upper()
-            assert app.query_one("#target SelectCurrent").styles.background.a == 0
-            assert app.query_one("#attachments").styles.background.a == 0
+            assert app.screen.styles.background.hex == palette.canvas.upper()
+            assert editor.styles.background.hex == palette.surface.upper()
+            assert editor.styles.color.hex == palette.ink.upper()
+            assert deliver.styles.background.hex == palette.primary.upper()
+            assert deliver.styles.color.hex == palette.primary_fg.upper()
+            assert secondary_btn.styles.background.hex == palette.btn_bg.upper()
+            assert secondary_btn.styles.color.hex == palette.btn_fg.upper()
+            assert editor.theme == f"gw-{theme_name}"
 
 
 @pytest.mark.asyncio
@@ -1113,7 +1067,7 @@ async def test_layout_uses_aspect_ratio_and_splitter_is_draggable(tmp_path: Path
         await pilot.pause()
         workspace = compact_app.query_one("#workspace")
         side_pane = compact_app.query_one("#side-pane")
-        refresh = compact_app.query_one("#refresh-targets")
+        refresh = compact_app.query_one("#refresh-workspace")
 
         assert not compact_app.screen.has_class("stacked")
         assert workspace.max_scroll_x == 0
@@ -1223,15 +1177,14 @@ async def test_edit_mode_writes_formatted_file_and_preserves_draft_store(
 
     async with app.run_test(size=(120, 40)) as pilot:
         editor = app.query_one("#prompt-editor")
-        target = app._selected_target()
-        assert target is not None
-        assert target.cwd == tmp_path.resolve()
-        assert "External Editor" in target.summary
+        assert app.editor_session is not None
+        assert app.editor_session.cwd == tmp_path.resolve()
+        assert app.editor_session.caller == "External Editor"
         assert editor.text == "Initial buffer "
-        assert app.query_one("#inject").label.plain == "Return"
+        assert app.query_one("#deliver").label.plain == "Return ↵"
         editor.cursor_location = (0, len(editor.text))
         app._add_attachment(attached)
-        await pilot.click("#inject")
+        await pilot.click("#deliver")
         await app.workers.wait_for_complete()
         await pilot.pause()
 
@@ -1243,7 +1196,7 @@ async def test_edit_mode_writes_formatted_file_and_preserves_draft_store(
 async def test_quit_in_edit_mode_leaves_original_file_unchanged(tmp_path: Path) -> None:
     edit_file = tmp_path / "prompt.txt"
     edit_file.write_text("Original", encoding="utf-8")
-    app = GhostwriterApp(edit_path=edit_file, target_providers=[])
+    app = GhostwriterApp(edit_path=edit_file)
     app.store = DraftStore(tmp_path / "draft.json")
 
     async with app.run_test(size=(120, 40)) as pilot:
@@ -1251,6 +1204,41 @@ async def test_quit_in_edit_mode_leaves_original_file_unchanged(tmp_path: Path) 
         await pilot.press("ctrl+q")
 
     assert edit_file.read_text(encoding="utf-8") == "Original"
+
+
+@pytest.mark.asyncio
+async def test_pi_edit_mode_preserves_skill_syntax_and_writes_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".git").mkdir()
+    skill_file = tmp_path / ".pi" / "skills" / "blueprint" / "SKILL.md"
+    skill_file.parent.mkdir(parents=True)
+    skill_file.write_text(
+        "---\nname: blueprint\ndescription: Analyze architecture\n---\nBody",
+        encoding="utf-8",
+    )
+    edit_file = tmp_path / "pi-prompt.txt"
+    edit_file.write_text("", encoding="utf-8")
+    attached = tmp_path / "main.py"
+    attached.write_text("pass", encoding="utf-8")
+
+    app = GhostwriterApp(edit_path=edit_file, edit_caller="pi")
+    app.store = DraftStore(tmp_path / "draft.json")
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        assert app.editor_session is not None
+        assert app.editor_session.caller == "Pi"
+
+        editor = app.query_one("#prompt-editor")
+        editor.load_text("Run /skill:blueprint on ")
+        editor.cursor_location = (0, len(editor.text))
+        app._add_attachment(attached)
+        await pilot.click("#deliver")
+        await pilot.pause()
+
+    assert edit_file.read_text(encoding="utf-8") == "Run /skill:blueprint on @main.py"
 
 
 @pytest.mark.asyncio
@@ -1281,11 +1269,9 @@ async def test_antigravity_edit_mode_discovers_local_skills_and_formats_slash_co
     app.store = DraftStore(tmp_path / "draft.json")
 
     async with app.run_test(size=(120, 40)) as pilot:
-        target = app._selected_target()
-        assert target is not None
-        assert target.integration_name == "Antigravity"
-        assert "Antigravity ($EDITOR)" in target.summary
-        skill_names = [skill.name for skill in target.skills]
+        assert app.editor_session is not None
+        assert app.editor_session.caller == "Antigravity"
+        skill_names = [skill.name for skill in app._available_skills()]
         assert "blueprint" in skill_names
         assert "internal" not in skill_names
 
@@ -1293,8 +1279,7 @@ async def test_antigravity_edit_mode_discovers_local_skills_and_formats_slash_co
         editor.load_text("Run /skill:blueprint on ")
         editor.cursor_location = (0, len(editor.text))
         app._add_attachment(attached)
-        await pilot.click("#inject")
-        await app.workers.wait_for_complete()
+        await pilot.click("#deliver")
         await pilot.pause()
 
     assert edit_file.read_text(encoding="utf-8") == "Run /blueprint on @main.py"
