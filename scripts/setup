@@ -8,7 +8,7 @@ usage() {
   cat <<'EOF'
 Usage: ./scripts/setup [options]
 
-Install Ghostwriter (ghostwriter, ghostwriter-pi, ghostwriter-agy, ghostwriter-edit)
+Install missing Ghostwriter commands (ghostwriter, ghostwriter-pi, ghostwriter-agy, ghostwriter-edit)
 and optionally configure detected coding-tool integrations (Pi, Antigravity CLI) for
 Ctrl+G external editor mode. Nothing is modified for external tools unless you opt in.
 
@@ -59,22 +59,48 @@ if ! command -v uv >/dev/null 2>&1; then
   exit 1
 fi
 
+ensure_cli() {
+  local tool_bin cmd needs_path=0
+  tool_bin="$(uv tool dir --bin)"
+  for cmd in ghostwriter ghostwriter-pi ghostwriter-agy ghostwriter-edit; do
+    if command -v "$cmd" >/dev/null 2>&1; then
+      continue
+    elif [[ -x "$tool_bin/$cmd" ]]; then
+      needs_path=1
+    else
+      printf 'Installing Ghostwriter CLI commands...\n'
+      uv tool install --editable "$root"
+      return
+    fi
+  done
+  printf 'Ghostwriter CLI commands already installed; skipping installation.\n'
+  if [[ "$needs_path" -eq 1 ]]; then
+    printf 'Add %s to PATH before using Ghostwriter (see uv tool update-shell).\n' "$tool_bin" >&2
+  fi
+}
+
+if [[ "$list_only" -eq 0 ]]; then
+  ensure_cli
+  if [[ "$skip_integrations" -eq 1 ]]; then
+    printf '\nSetup complete. Start Ghostwriter with: ghostwriter\n'
+    printf 'Configure tool integrations anytime with ./scripts/setup --with pi --with antigravity\n'
+    printf 'or inside Ghostwriter via Settings -> Configure integrations.\n'
+    exit 0
+  fi
+fi
+
+# Integrations use only the standard library. Avoid syncing the project's dev dependencies.
+python="$(uv python find --no-project '>=3.12')"
+run_python() {
+  PYTHONPATH="$root/src" "$python" -B "$@"
+}
+
 run_integrations() {
-  uv run python -c 'import sys; from ghostwriter.integrations import run_cli; raise SystemExit(run_cli(sys.argv[1:]))' "$@"
+  run_python -m ghostwriter.integrations "$@"
 }
 
 if [[ "$list_only" -eq 1 ]]; then
   run_integrations list
-  exit 0
-fi
-
-printf 'Installing Ghostwriter CLI commands (ghostwriter, ghostwriter-pi, ghostwriter-agy, ghostwriter-edit)...\n'
-uv tool install --force --editable "$root"
-
-if [[ "$skip_integrations" -eq 1 ]]; then
-  printf '\nSetup complete. Start Ghostwriter with: ghostwriter\n'
-  printf 'Configure tool integrations anytime with ./scripts/setup --with pi --with antigravity\n'
-  printf 'or inside Ghostwriter via Settings -> Configure integrations.\n'
   exit 0
 fi
 
@@ -99,7 +125,7 @@ mapfile_entries=()
 while IFS=$'\t' read -r harness_id harness_name detected configured summary; do
   [[ -n "$harness_id" ]] && mapfile_entries+=("$harness_id"$'\t'"$harness_name"$'\t'"$detected"$'\t'"$configured"$'\t'"$summary")
 done < <(
-  uv run python -c '
+  run_python -c '
 from ghostwriter.integrations import detect_integrations
 for _, status in detect_integrations():
     print(f"{status.id}\t{status.name}\t{int(status.detected)}\t{int(status.configured)}\t{status.summary}")

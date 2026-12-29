@@ -24,7 +24,7 @@ Tests isolate app state and mock HTTP; they need no real credentials or running 
 
 `uv tool install --force --editable .` installs `ghostwriter`, `ghostwriter-pi`, `ghostwriter-agy`, and `ghostwriter-edit`. Rerun it after runtime dependencies change.
 
-`./scripts/setup` installs the CLI commands and optionally configures Pi (via a scoped shell-profile wrapper) and Antigravity CLI (`~/.gemini/antigravity-cli/settings.json`) after confirmation.
+`./scripts/setup` reuses existing CLI commands or installs them if any are missing. It can configure Pi (via a scoped shell-profile wrapper) and Antigravity CLI (`~/.gemini/antigravity-cli/settings.json`) without syncing the development environment.
 
 ## Troubleshooting
 

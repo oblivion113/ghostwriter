@@ -25,7 +25,9 @@ cd ghostwriter
 ./scripts/setup
 ```
 
-`./scripts/setup` installs the CLI commands (`ghostwriter`, `ghostwriter-pi`, `ghostwriter-agy`, `ghostwriter-edit`), detects installed coding harnesses (Pi and Antigravity CLI), and asks which ones to configure—nothing is modified for external tools unless you opt in.
+`./scripts/setup` checks `PATH` and uv’s tool bin directory for `ghostwriter`, `ghostwriter-pi`, `ghostwriter-agy`, and `ghostwriter-edit`. If all four commands are available, it skips installation. You can rerun setup to configure Pi or Antigravity CLI without creating a project `.venv` or installing development tools.
+
+If setup finds the commands outside `PATH`, run `uv tool update-shell` and open a new terminal so Pi and Antigravity can find them.
 
 Useful setup flags:
 
@@ -35,7 +37,7 @@ Useful setup flags:
 ./scripts/setup --with pi --with antigravity  # One-shot configure both Pi and Antigravity CLI
 ```
 
-For a minimal CLI-only install without running the setup script:
+To force a reinstall from this checkout (for example, after runtime dependencies change):
 
 ```bash
 uv tool install --force --editable .
