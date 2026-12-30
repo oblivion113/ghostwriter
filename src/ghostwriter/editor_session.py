@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,11 +28,7 @@ def detect_editor_caller(edit_path: Path, explicit_caller: str | None = None) ->
     # Match only the prompt buffer; the text of any other file must stay literal.
     if lowered_name.startswith("claude-prompt-"):
         return "Claude Code"
-    if (
-        "antigravity" in lowered_path
-        or "agy" in lowered_name
-        or any(key.startswith("ANTIGRAVITY_") for key in os.environ)
-    ):
+    if lowered_name.startswith(("antigravity-prompt-", "jetski-prompt-")):
         return "Antigravity"
     if lowered_name.startswith("pi-") or "pi-editor" in lowered_path:
         return "Pi"

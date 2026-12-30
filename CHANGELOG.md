@@ -4,6 +4,7 @@ All notable changes to Ghostwriter will be documented here. The project follows 
 
 ## Unreleased
 
+- Scoped `ghostwriter-agy` to Antigravity CLI prompt buffers (`antigravity-prompt-*` / `jetski-prompt-*`) and forwarded all other files (artifacts, `/open`, `/keybindings`, project setup scripts) to `$EDITOR` (or `vim`/`vi`).
 - Added an opt-in Claude Code integration that binds `Ctrl+G` through `env.VISUAL` in its user settings, converts `/skill:<name>` to `/<name>` in prompt buffers, passes everything else (plans, `/memory` files) to the regular editor, and discovers `.claude/skills`.
 - Fixed `./scripts/setup` so configuring Pi or Antigravity reuses installed Ghostwriter commands without creating a project `.venv` or installing development dependencies.
 - Fixed long dictation/paste crashes caused by probing prose as a filesystem path; invalid path input remains untruncated editor text.

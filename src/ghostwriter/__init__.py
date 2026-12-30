@@ -6,6 +6,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -126,17 +127,13 @@ def main_edit() -> None:
     _run_editor_wrapper("ghostwriter-edit", None)
 
 
-def main_antigravity_edit() -> None:
-    _run_editor_wrapper("ghostwriter-agy", "antigravity")
-
-
-def _regular_editor(path: Path) -> list[str] | None:
-    """Return $EDITOR, or Claude Code's usual VS Code default, or vi; never Ghostwriter itself."""
-    from .integrations import default_claude_dir
-
-    # Claude Code reads a plan back when the editor exits, so VS Code must wait for the tab.
-    vscode = ["code", "-w"] if path.parent == default_claude_dir() / "plans" else ["code"]
-    for command in (shlex.split(os.environ.get("EDITOR", "")), vscode, ["vi"]):
+def _resolve_regular_editor(fallbacks: Sequence[list[str]]) -> list[str] | None:
+    """Return $EDITOR or the first available fallback; never Ghostwriter itself."""
+    try:
+        env_editor = shlex.split(os.environ.get("EDITOR", ""))
+    except ValueError:
+        env_editor = []
+    for command in (env_editor, *fallbacks):
         if not command or Path(command[0]).name.startswith("ghostwriter"):
             continue
         if executable := shutil.which(command[0]):
@@ -144,12 +141,37 @@ def _regular_editor(path: Path) -> list[str] | None:
     return None
 
 
+def _is_antigravity_prompt(path: Path) -> bool:
+    return path.name.lower().startswith(("antigravity-prompt-", "jetski-prompt-"))
+
+
+def main_antigravity_edit() -> None:
+    # Antigravity CLI has a single editor setting, so everything except its prompt is passed on.
+    if len(sys.argv) == 2 and not sys.argv[1].startswith("-"):
+        path = Path(sys.argv[1])
+        if not _is_antigravity_prompt(path):
+            fallbacks = (["edit"], ["notepad"]) if os.name == "nt" else (["vim"], ["vi"])
+            editor = _resolve_regular_editor(fallbacks)
+            if editor is None:
+                sys.exit("ghostwriter-agy: no regular editor found; set EDITOR")
+            sys.exit(subprocess.run([*editor, str(path)], check=False).returncode)
+    _run_editor_wrapper("ghostwriter-agy", None)
+
+
+def _claude_fallback_editors(path: Path) -> tuple[list[str], ...]:
+    from .integrations import default_claude_dir
+
+    # Claude Code reads a plan back when the editor exits, so VS Code must wait for the tab.
+    vscode = ["code", "-w"] if path.parent == default_claude_dir() / "plans" else ["code"]
+    return (vscode, ["vi"])
+
+
 def main_claude_edit() -> None:
     # Claude Code has a single editor setting, so everything except its prompt is passed on.
     if len(sys.argv) == 2 and not sys.argv[1].startswith("-"):
         path = Path(sys.argv[1])
         if not path.name.startswith("claude-prompt-"):
-            editor = _regular_editor(path)
+            editor = _resolve_regular_editor(_claude_fallback_editors(path))
             if editor is None:
                 sys.exit("ghostwriter-claude: no regular editor found; set EDITOR")
             sys.exit(subprocess.run([*editor, str(path)], check=False).returncode)

@@ -254,6 +254,14 @@ class PiIntegration:
 
 
 class AntigravityIntegration:
+    """Bind Antigravity CLI's Ctrl+G through "editor" in ~/.gemini/antigravity-cli/settings.json.
+
+    Antigravity CLI uses that single editor setting for prompts as well as /open, /keybindings,
+    artifacts, and project setup scripts. ghostwriter-agy opens only Antigravity prompt buffers
+    (antigravity-prompt-* / jetski-prompt-*) in Ghostwriter and passes everything else to the
+    regular editor ($EDITOR, otherwise vim/vi).
+    """
+
     id = "antigravity"
     name = "Antigravity CLI (agy)"
     summary = (

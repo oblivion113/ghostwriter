@@ -1321,6 +1321,116 @@ async def test_claude_code_edit_mode_formats_only_prompt_buffers(
     assert edit_file.read_text(encoding="utf-8") == expected
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("filename", "caller", "expected"),
+    [
+        ("antigravity-prompt-1234.txt", "Antigravity", "Run /blueprint on @main.py"),
+        ("jetski-prompt-1234.txt", "Antigravity", "Run /blueprint on @main.py"),
+        # Any other file must stay literal even when ANTIGRAVITY_* env vars are present.
+        ("notes.md", "External Editor", "Run /skill:blueprint on @main.py"),
+        ("implementation_plan.md", "External Editor", "Run /skill:blueprint on @main.py"),
+    ],
+)
+async def test_antigravity_edit_mode_formats_only_prompt_buffers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    filename: str,
+    caller: str,
+    expected: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ANTIGRAVITY_TEST_SESSION", "1")
+    (tmp_path / ".git").mkdir()
+    edit_file = tmp_path / "antigravity" / filename
+    edit_file.parent.mkdir()
+    edit_file.write_text("Run /skill:blueprint on @main.py", encoding="utf-8")
+
+    app = GhostwriterApp(edit_path=edit_file)
+    async with app.run_test(size=(120, 40)) as pilot:
+        assert app.editor_session is not None
+        assert app.editor_session.caller == caller
+        await pilot.click("#deliver")
+        await pilot.pause()
+
+    assert edit_file.read_text(encoding="utf-8") == expected
+
+
+@pytest.mark.parametrize(
+    ("file", "editor", "available", "expected"),
+    [
+        ("/tmp/antigravity-prompt-1234.txt", "nvim", {"nvim", "vim", "vi"}, None),
+        ("/tmp/jetski-prompt-5678.txt", "nvim", {"nvim", "vim", "vi"}, None),
+        (
+            "/home/u/.gemini/antigravity-cli/keybindings.json",
+            "nvim",
+            {"nvim", "vim", "vi"},
+            ["/bin/nvim", "/home/u/.gemini/antigravity-cli/keybindings.json"],
+        ),
+        (
+            "/home/u/.gemini/antigravity-cli/brain/1/implementation_plan.md",
+            "code --wait",
+            {"code", "vim", "vi"},
+            ["/bin/code", "--wait", "/home/u/.gemini/antigravity-cli/brain/1/implementation_plan.md"],
+        ),
+        (
+            "/tmp/project-setup-1/setup.sh",
+            "",
+            {"vim", "vi"},
+            ["/bin/vim", "/tmp/project-setup-1/setup.sh"],
+        ),
+        (
+            "/repo/README.md",
+            "ghostwriter-agy",
+            {"vim", "vi"},
+            ["/bin/vim", "/repo/README.md"],
+        ),
+        (
+            "/repo/README.md",
+            "",
+            {"vi"},
+            ["/bin/vi", "/repo/README.md"],
+        ),
+    ],
+)
+def test_antigravity_entry_point_sends_only_prompts_to_ghostwriter(
+    monkeypatch: pytest.MonkeyPatch,
+    file: str,
+    editor: str,
+    available: set[str],
+    expected: list[str] | None,
+) -> None:
+    import ghostwriter
+
+    composed: list[str] = []
+    launched: list[list[str]] = []
+
+    def fake_run(command: list[str], *, check: bool) -> SimpleNamespace:
+        launched.append(command)
+        return SimpleNamespace(returncode=5)
+
+    monkeypatch.setenv("EDITOR", editor)
+    monkeypatch.setattr("ghostwriter.os.name", "posix")
+    monkeypatch.setattr("sys.argv", ["ghostwriter-agy", file])
+    monkeypatch.setattr(
+        "ghostwriter.shutil.which",
+        lambda name: f"/bin/{name}" if name in available else None,
+    )
+    monkeypatch.setattr("ghostwriter.subprocess.run", fake_run)
+    monkeypatch.setattr(
+        "ghostwriter._run_editor_wrapper", lambda prog, caller: composed.append(prog)
+    )
+
+    if expected is None:
+        ghostwriter.main_antigravity_edit()
+        assert composed == ["ghostwriter-agy"] and launched == []
+    else:
+        with pytest.raises(SystemExit) as exit_info:
+            ghostwriter.main_antigravity_edit()
+        assert exit_info.value.code == 5
+        assert composed == [] and launched == [expected]
+
+
 @pytest.mark.parametrize(
     ("file", "editor", "expected"),
     [

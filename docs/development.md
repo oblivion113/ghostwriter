@@ -15,7 +15,7 @@ To launch locally during development:
 ```bash
 uv run ghostwriter
 uv run ghostwriter-pi /tmp/test-prompt.txt
-uv run ghostwriter-agy /tmp/test-prompt.txt
+uv run ghostwriter-agy /tmp/antigravity-prompt-test.txt
 ```
 
 Tests isolate app state and mock HTTP; they need no real credentials or running coding tool. Coverage includes long paste, All → Delete, API settings, review history and errors, `$EDITOR` handoff for Claude Code, Pi, and Antigravity, and theme consistency across all signature palettes.

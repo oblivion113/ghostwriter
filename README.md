@@ -75,7 +75,7 @@ Reload your shell and start a new `pi` session. Press `Ctrl+G` anytime to compos
 
 **Option A — Automatic opt-in setup (recommended):**
 
-Run `./scripts/setup --with antigravity` (or toggle **Antigravity CLI** inside Ghostwriter via **Settings → Configure integrations**). This sets `"editor": "ghostwriter-agy"` in `~/.gemini/antigravity-cli/settings.json` while preserving all other settings. Restart `agy` afterward.
+Run `./scripts/setup --with antigravity` (or toggle **Antigravity CLI** inside Ghostwriter via **Settings → Configure integrations**). This sets `"editor": "ghostwriter-agy"` in `~/.gemini/antigravity-cli/settings.json` while preserving all other settings. Your shell's `$EDITOR` is not changed. Restart `agy` afterward.
 
 **Option B — Manual shell environment:**
 
@@ -85,6 +85,8 @@ export VISUAL="ghostwriter-agy"
 ```
 
 When returning to `agy`, Ghostwriter resolves `@path` references and converts `/skill:<name>` to Antigravity's native `/<name>` syntax.
+
+Antigravity CLI uses a single `editor` setting for prompts as well as `/open`, `/keybindings`, artifacts, and project setup scripts, so `ghostwriter-agy` opens only Antigravity prompt buffers (`antigravity-prompt-*`) in Ghostwriter and passes everything else to your regular editor: `$EDITOR` if set (and not Ghostwriter), otherwise `vim` (or `vi`). Prefer Option A so your shell `$EDITOR` stays available for non-prompt files.
 
 ### Other CLIs and standalone mode
 
