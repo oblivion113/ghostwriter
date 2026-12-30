@@ -7,7 +7,9 @@ from pathlib import Path
 
 from .model import Draft, serialize_draft
 
-_ANTIGRAVITY_SKILL_TOKEN = re.compile(r"(?<!\S)/skill:([a-z0-9][a-z0-9-]*)(?=$|\s)")
+# Claude Code and Antigravity invoke skills as /<name> rather than Pi's /skill:<name>.
+_SLASH_SKILL_CALLERS = frozenset({"Antigravity", "Claude Code"})
+_SKILL_TOKEN = re.compile(r"(?<!\S)/skill:([a-z0-9][a-z0-9-]*)(?=$|\s)")
 
 
 def detect_editor_caller(edit_path: Path, explicit_caller: str | None = None) -> str:
@@ -17,11 +19,16 @@ def detect_editor_caller(edit_path: Path, explicit_caller: str | None = None) ->
         lowered = normalized.lower()
         if lowered in {"agy", "antigravity"}:
             return "Antigravity"
+        if lowered in {"claude", "claude-code"}:
+            return "Claude Code"
         if lowered == "pi":
             return "Pi"
         return normalized
     lowered_path = str(edit_path).lower()
     lowered_name = edit_path.name.lower()
+    # Match only the prompt buffer; the text of any other file must stay literal.
+    if lowered_name.startswith("claude-prompt-"):
+        return "Claude Code"
     if (
         "antigravity" in lowered_path
         or "agy" in lowered_name
@@ -35,7 +42,7 @@ def detect_editor_caller(edit_path: Path, explicit_caller: str | None = None) ->
 
 @dataclass(frozen=True, slots=True)
 class EditorSession:
-    """An external $EDITOR handoff (such as Ctrl+G in Pi or Antigravity CLI)."""
+    """An external $EDITOR handoff (such as Ctrl+G in Claude Code, Pi, or Antigravity CLI)."""
 
     edit_path: Path
     cwd: Path
@@ -59,9 +66,8 @@ class EditorSession:
 
     def serialize(self, draft: Draft) -> str:
         text = serialize_draft(draft, self.cwd)
-        if self.caller == "Antigravity":
-            # Antigravity invokes skills as /<name> rather than Pi's /skill:<name>.
-            text = _ANTIGRAVITY_SKILL_TOKEN.sub(r"/\1", text)
+        if self.caller in _SLASH_SKILL_CALLERS:
+            text = _SKILL_TOKEN.sub(r"/\1", text)
         return text
 
     def write(self, text: str) -> None:

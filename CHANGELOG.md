@@ -4,6 +4,7 @@ All notable changes to Ghostwriter will be documented here. The project follows 
 
 ## Unreleased
 
+- Added an opt-in Claude Code integration that binds `Ctrl+G` through `env.VISUAL` in its user settings, converts `/skill:<name>` to `/<name>` in prompt buffers, passes everything else (plans, `/memory` files) to the regular editor, and discovers `.claude/skills`.
 - Fixed `./scripts/setup` so configuring Pi or Antigravity reuses installed Ghostwriter commands without creating a project `.venv` or installing development dependencies.
 - Fixed long dictation/paste crashes caused by probing prose as a filesystem path; invalid path input remains untruncated editor text.
 - Replaced Pi RPC rewriting with a direct asynchronous Chat Completions client, DeepSeek defaults, configurable system prompts, and workflow-local multi-turn history.

@@ -1,6 +1,6 @@
 # Agent Reference
 
-Ghostwriter is a terminal prompt composer with direct API rewriting. It integrates with coding CLIs (Pi, Antigravity CLI, and other `$EDITOR`-capable tools) through standard `Ctrl+G` external editor handoff (`--edit`), and works standalone via clipboard copy (`F5`). This page is a repository map, not automatically loaded harness context.
+Ghostwriter is a terminal prompt composer with direct API rewriting. It integrates with coding CLIs (Claude Code, Pi, Antigravity CLI, and other `$EDITOR`-capable tools) through standard `Ctrl+G` external editor handoff (`--edit`), and works standalone via clipboard copy (`F5`). This page is a repository map, not automatically loaded harness context.
 
 Agents may edit the local `settings.js` directly when the user asks for a settings change. See [configuration](docs/configuration.md) for keys and migration rules. Do not print API keys or check in user settings.
 
@@ -12,7 +12,7 @@ Agents may edit the local `settings.js` directly when the user asks for a settin
 - `settings_screens.py`: centered Settings, Theme, and standalone Help overlays
 - `model.py`, `storage.py`, `config.py`, `clipboard.py`: draft state, `@path` serialization, persistence, settings, clipboard
 - `skills.py`: `Skill` metadata and local `SKILL.md` discovery (project ancestors + global folders)
-- `editor_session.py`: `$EDITOR` (`Ctrl+G`) session handoff, caller detection (`pi`, `antigravity`, generic), and syntax formatting
+- `editor_session.py`: `$EDITOR` (`Ctrl+G`) session handoff, caller detection (`claude`, `pi`, `antigravity`, generic), and syntax formatting
 - `integrations.py`, `integration_screens.py`: opt-in harness configuration (shared by `./scripts/setup` and Settings UI)
 - `rewrite/`: streaming Chat Completions client, prompts, attachment protection, review, key configuration
 - `file_screens.py`: folder input and multi-select directory tree

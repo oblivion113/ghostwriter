@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import argparse
 import os
+import shlex
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -13,6 +16,7 @@ __all__ = [
     "GhostwriterApp",
     "main",
     "main_antigravity_edit",
+    "main_claude_edit",
     "main_edit",
     "main_pi_edit",
 ]
@@ -71,7 +75,7 @@ def main() -> None:
         prog="ghostwriter",
         description=(
             "Compose and rewrite prompts for coding CLIs; supports $EDITOR (Ctrl+G) "
-            "mode for Pi and Antigravity CLI, plus standalone clipboard copy."
+            "mode for Claude Code, Pi, and Antigravity CLI, plus standalone clipboard copy."
         ),
     )
     parser.add_argument(
@@ -79,14 +83,14 @@ def main() -> None:
         type=Path,
         default=None,
         metavar="FILE",
-        help="Edit FILE as an external $EDITOR (via Ctrl+G in Pi, Antigravity CLI, or other CLIs)",
+        help="Edit FILE as an external $EDITOR (via Ctrl+G in Claude Code, Pi, or other CLIs)",
     )
     parser.add_argument(
         "--caller",
         type=str,
         default=None,
         metavar="NAME",
-        help="Identify the calling CLI in $EDITOR mode (for example: pi, antigravity)",
+        help="Identify the calling CLI in $EDITOR mode (for example: claude, pi, antigravity)",
     )
     parser.add_argument(
         "paths",
@@ -124,6 +128,32 @@ def main_edit() -> None:
 
 def main_antigravity_edit() -> None:
     _run_editor_wrapper("ghostwriter-agy", "antigravity")
+
+
+def _regular_editor(path: Path) -> list[str] | None:
+    """Return $EDITOR, or Claude Code's usual VS Code default, or vi; never Ghostwriter itself."""
+    from .integrations import default_claude_dir
+
+    # Claude Code reads a plan back when the editor exits, so VS Code must wait for the tab.
+    vscode = ["code", "-w"] if path.parent == default_claude_dir() / "plans" else ["code"]
+    for command in (shlex.split(os.environ.get("EDITOR", "")), vscode, ["vi"]):
+        if not command or Path(command[0]).name.startswith("ghostwriter"):
+            continue
+        if executable := shutil.which(command[0]):
+            return [executable, *command[1:]]
+    return None
+
+
+def main_claude_edit() -> None:
+    # Claude Code has a single editor setting, so everything except its prompt is passed on.
+    if len(sys.argv) == 2 and not sys.argv[1].startswith("-"):
+        path = Path(sys.argv[1])
+        if not path.name.startswith("claude-prompt-"):
+            editor = _regular_editor(path)
+            if editor is None:
+                sys.exit("ghostwriter-claude: no regular editor found; set EDITOR")
+            sys.exit(subprocess.run([*editor, str(path)], check=False).returncode)
+    _run_editor_wrapper("ghostwriter-claude", None)
 
 
 def main_pi_edit() -> None:

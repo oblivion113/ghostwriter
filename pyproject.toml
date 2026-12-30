@@ -26,6 +26,7 @@ dependencies = [
 ghostwriter = "ghostwriter:main"
 ghostwriter-edit = "ghostwriter:main_edit"
 ghostwriter-agy = "ghostwriter:main_antigravity_edit"
+ghostwriter-claude = "ghostwriter:main_claude_edit"
 ghostwriter-pi = "ghostwriter:main_pi_edit"
 
 [build-system]

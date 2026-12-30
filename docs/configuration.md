@@ -60,7 +60,7 @@ Review these changes for correctness and missing tests.
 
 ### Prompts and skills
 
-**Settings → Customize folders** accepts a prompt directory and one global skill directory per line. Paths may start with `~`. Point each skills entry at a folder containing `<name>/SKILL.md`, or at a single skill folder. The defaults are Pi's `$PI_AGENT_DIR/skills` (normally `~/.pi/agent/skills`) and Antigravity CLI's `~/.gemini/config/skills`. Missing folders are skipped. To use a dotfiles collection directly, add its `skills` directory. Symlinks to the same file are read once.
+**Settings → Customize folders** accepts a prompt directory and one global skill directory per line. Paths may start with `~`. Point each skills entry at a folder containing `<name>/SKILL.md`, or at a single skill folder. The defaults are Pi's `$PI_AGENT_DIR/skills` (normally `~/.pi/agent/skills`), Antigravity CLI's `~/.gemini/config/skills`, and Claude Code's `$CLAUDE_CONFIG_DIR/skills` (normally `~/.claude/skills`). Missing folders are skipped. To use a dotfiles collection directly, add its `skills` directory. Symlinks to the same file are read once.
 
 The library checks `.pi/skills`, `.agents/skills`, and `.agent/skills` from the **project root** up to the repository root, then the global list. The nearest project definition wins by name. Ghostwriter does not change any harness's own skill configuration.
 

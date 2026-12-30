@@ -11,6 +11,7 @@ from ghostwriter.app import GhostwriterApp
 from ghostwriter.integration_screens import IntegrationsScreen
 from ghostwriter.integrations import (
     AntigravityIntegration,
+    ClaudeCodeIntegration,
     HarnessStatus,
     PiIntegration,
 )
@@ -123,6 +124,61 @@ def test_antigravity_configure_rejects_corrupt_settings_without_overwriting(tmp_
     with pytest.raises(ValueError, match="Invalid JSON"):
         integration.configure()
     assert settings_path.read_text(encoding="utf-8") == "{not-json"
+
+
+def test_claude_integration_round_trip_preserves_other_settings_and_symlink(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "dotfiles.json"
+    original = {"theme": "dark", "env": {"FOO": "1"}}
+    target.write_text(json.dumps(original), encoding="utf-8")
+    settings_path = tmp_path / ".claude" / "settings.json"
+    settings_path.parent.mkdir()
+    settings_path.symlink_to(target)
+    integration = ClaudeCodeIntegration(settings_path=settings_path)
+    assert integration.detect().configured is False
+
+    integration.configure()
+    integration.configure()
+
+    assert json.loads(target.read_text(encoding="utf-8")) == {
+        "theme": "dark",
+        "env": {"FOO": "1", "VISUAL": "ghostwriter-claude"},
+    }
+    assert integration.detect().configured is True
+
+    integration.unconfigure()
+    assert settings_path.is_symlink()
+    assert json.loads(target.read_text(encoding="utf-8")) == original
+
+
+def test_claude_integration_starts_from_missing_settings(tmp_path: Path) -> None:
+    settings_path = tmp_path / ".claude" / "settings.json"
+    integration = ClaudeCodeIntegration(settings_path=settings_path)
+
+    integration.configure()
+    assert json.loads(settings_path.read_text(encoding="utf-8")) == {
+        "env": {"VISUAL": "ghostwriter-claude"}
+    }
+    integration.unconfigure()
+    assert json.loads(settings_path.read_text(encoding="utf-8")) == {}
+
+
+@pytest.mark.parametrize("content", ["{not-json", '{"env": []}', '{"env": {"VISUAL": "nvim"}}'])
+def test_claude_integration_leaves_unmanaged_settings_untouched(
+    tmp_path: Path, content: str
+) -> None:
+    settings_path = tmp_path / "settings.json"
+    settings_path.write_text(content, encoding="utf-8")
+    integration = ClaudeCodeIntegration(settings_path=settings_path)
+
+    assert integration.detect().configured is False
+    if "nvim" in content:
+        assert "untouched" in integration.unconfigure()
+    else:
+        with pytest.raises((TypeError, ValueError)):
+            integration.configure()
+    assert settings_path.read_text(encoding="utf-8") == content
 
 
 @dataclass

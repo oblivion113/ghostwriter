@@ -4,7 +4,7 @@ A fast terminal prompt composer for coding CLIs.
 
 Built-in CLI input boxes break down once prompts get longer: mouse selection and block deletion are awkward, slash commands only expand at position zero and cannot be stacked, referencing the same file twice is tedious, and `@` file pickers crawl through virtual environments and build folders. Ghostwriter moves prompt composition into a dedicated editor with fast scoped file search, reusable attachments, mid-prompt slash completions, and streaming translation or dictation cleanup.
 
-Ghostwriter integrates uniformly with Pi, Antigravity CLI, and other coding CLIs through standard **`Ctrl+G` (`$EDITOR`)** handoff, and works standalone via clipboard copy (`F5`). It **never auto-submits** a prompt.
+Ghostwriter integrates uniformly with Claude Code, Pi, Antigravity CLI, and other coding CLIs through standard **`Ctrl+G` (`$EDITOR`)** handoff, and works standalone via clipboard copy (`F5`). It **never auto-submits** a prompt.
 
 ## What makes it faster to write prompts
 
@@ -25,7 +25,7 @@ cd ghostwriter
 ./scripts/setup
 ```
 
-`./scripts/setup` checks `PATH` and uv’s tool bin directory for `ghostwriter`, `ghostwriter-pi`, `ghostwriter-agy`, and `ghostwriter-edit`. If all four commands are available, it skips installation. You can rerun setup to configure Pi or Antigravity CLI without creating a project `.venv` or installing development tools.
+`./scripts/setup` checks `PATH` and uv’s tool bin directory for `ghostwriter`, `ghostwriter-pi`, `ghostwriter-agy`, `ghostwriter-claude`, and `ghostwriter-edit`. If all five commands are available, it skips installation. You can rerun setup to configure Pi, Antigravity CLI, or Claude Code without creating a project `.venv` or installing development tools.
 
 If setup finds the commands outside `PATH`, run `uv tool update-shell` and open a new terminal so Pi and Antigravity can find them.
 
@@ -34,7 +34,7 @@ Useful setup flags:
 ```bash
 ./scripts/setup --list                      # Check detected harnesses without changing anything
 ./scripts/setup --skip-integrations         # Install Ghostwriter CLI commands only
-./scripts/setup --with pi --with antigravity  # One-shot configure both Pi and Antigravity CLI
+./scripts/setup --with claude               # Configure one harness; repeat --with for pi, antigravity
 ```
 
 To force a reinstall from this checkout (for example, after runtime dependencies change):
@@ -46,7 +46,15 @@ ghostwriter
 
 ## Using Ghostwriter with `Ctrl+G` (`$EDITOR` mode)
 
-Both **Pi** and **Antigravity CLI** open your configured external editor when you press **`Ctrl+G`**. Ghostwriter opens inside the same terminal with your unsent text loaded, scopes `@` file search and local skill discovery to your current project directory, and writes the formatted prompt back to the calling CLI's unsent input box when you press **`Ctrl+Enter`** (or click **Return ↵**). Press **`Ctrl+Q`** to cancel without changing the buffer.
+**Claude Code**, **Pi**, and **Antigravity CLI** open your configured external editor when you press **`Ctrl+G`**. Ghostwriter opens inside the same terminal with your unsent text loaded, scopes `@` file search and local skill discovery to your current project directory, and writes the formatted prompt back to the calling CLI's unsent input box when you press **`Ctrl+Enter`** (or click **Return ↵**). Press **`Ctrl+Q`** to cancel without changing the buffer.
+
+### Claude Code (`ghostwriter-claude`)
+
+Run `./scripts/setup --with claude` (or toggle **Claude Code (Ctrl+G)** inside Ghostwriter via **Settings → Configure integrations**). This sets `"VISUAL": "ghostwriter-claude"` in the `env` block of `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`) while preserving all other settings. Your shell's `$EDITOR` is not changed. Restart `claude` afterward.
+
+Ghostwriter recognizes Claude Code's prompt buffer by its `claude-prompt-*` filename and converts `/skill:<name>` to Claude Code's native `/<name>` syntax.
+
+Claude Code has one editor setting for everything, so `ghostwriter-claude` passes everything except the prompt, such as plans and `CLAUDE.md` through `/memory`, to your regular editor: `$EDITOR` if set, otherwise VS Code (`code`), otherwise `vi`.
 
 ### Pi (`ghostwriter-pi`)
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from textual import events
@@ -1283,6 +1284,83 @@ async def test_antigravity_edit_mode_discovers_local_skills_and_formats_slash_co
         await pilot.pause()
 
     assert edit_file.read_text(encoding="utf-8") == "Run /blueprint on @main.py"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("filename", "caller", "expected"),
+    [
+        ("claude-prompt-1234.md", "Claude Code", "Run /blueprint on @main.py"),
+        # Any other file must stay literal.
+        ("notes.md", "External Editor", "Run /skill:blueprint on @main.py"),
+    ],
+)
+async def test_claude_code_edit_mode_formats_only_prompt_buffers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    filename: str,
+    caller: str,
+    expected: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".git").mkdir()
+    skill = tmp_path / ".claude" / "skills" / "blueprint" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("---\nname: blueprint\n---\nBody", encoding="utf-8")
+    edit_file = tmp_path / filename
+    edit_file.write_text("Run /skill:blueprint on @main.py", encoding="utf-8")
+
+    app = GhostwriterApp(edit_path=edit_file)
+    async with app.run_test(size=(120, 40)) as pilot:
+        assert app.editor_session is not None
+        assert app.editor_session.caller == caller
+        assert "blueprint" in [item.name for item in app._available_skills()]
+        await pilot.click("#deliver")
+        await pilot.pause()
+
+    assert edit_file.read_text(encoding="utf-8") == expected
+
+
+@pytest.mark.parametrize(
+    ("file", "editor", "expected"),
+    [
+        ("/tmp/claude-prompt-1.md", "nvim", None),
+        ("/cfg/plans/plan.md", "nvim", ["/bin/nvim", "/cfg/plans/plan.md"]),
+        ("/cfg/plans/plan.md", "", ["/bin/code", "-w", "/cfg/plans/plan.md"]),
+        ("/repo/CLAUDE.md", "nvim -p", ["/bin/nvim", "-p", "/repo/CLAUDE.md"]),
+        ("/repo/CLAUDE.md", "", ["/bin/code", "/repo/CLAUDE.md"]),
+        ("/repo/CLAUDE.md", "ghostwriter-claude", ["/bin/code", "/repo/CLAUDE.md"]),
+    ],
+)
+def test_claude_entry_point_sends_only_prompts_to_ghostwriter(
+    monkeypatch: pytest.MonkeyPatch, file: str, editor: str, expected: list[str] | None
+) -> None:
+    import ghostwriter
+
+    composed: list[str] = []
+    launched: list[list[str]] = []
+
+    def fake_run(command: list[str], *, check: bool) -> SimpleNamespace:
+        launched.append(command)
+        return SimpleNamespace(returncode=3)
+
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/cfg")
+    monkeypatch.setenv("EDITOR", editor)
+    monkeypatch.setattr("sys.argv", ["ghostwriter-claude", file])
+    monkeypatch.setattr("ghostwriter.shutil.which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr("ghostwriter.subprocess.run", fake_run)
+    monkeypatch.setattr(
+        "ghostwriter._run_editor_wrapper", lambda prog, caller: composed.append(prog)
+    )
+
+    if expected is None:
+        ghostwriter.main_claude_edit()
+        assert composed == ["ghostwriter-claude"] and launched == []
+    else:
+        with pytest.raises(SystemExit) as exit_info:
+            ghostwriter.main_claude_edit()
+        assert exit_info.value.code == 3
+        assert composed == [] and launched == [expected]
 
 
 def test_ensure_tty_stdio_rebinds_piped_stderr_to_stdout_tty(

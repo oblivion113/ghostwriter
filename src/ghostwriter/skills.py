@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _VALID_SKILL_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-_SKILL_DIR_NAMES = (".pi", ".agents", ".agent")
+_SKILL_DIR_NAMES = (".pi", ".agents", ".agent", ".claude")
 
 
 @dataclass(frozen=True, slots=True)

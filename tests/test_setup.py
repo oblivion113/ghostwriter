@@ -41,7 +41,7 @@ def test_setup_reuses_installed_commands(
 ) -> None:
     directory = tmp_path / location
     directory.mkdir(exist_ok=True)
-    for name in ("ghostwriter", "ghostwriter-pi", "ghostwriter-agy", "ghostwriter-edit"):
+    for name in ("ghostwriter", "ghostwriter-pi", "ghostwriter-agy", "ghostwriter-claude", "ghostwriter-edit"):
         (directory / name).symlink_to(sys.executable)
 
     for _ in range(2):

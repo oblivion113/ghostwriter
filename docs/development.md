@@ -18,25 +18,25 @@ uv run ghostwriter-pi /tmp/test-prompt.txt
 uv run ghostwriter-agy /tmp/test-prompt.txt
 ```
 
-Tests isolate app state and mock HTTP; they need no real credentials or running coding tool. Coverage includes long paste, All → Delete, API settings, review history and errors, `$EDITOR` handoff for Pi and Antigravity, and theme consistency across all signature palettes.
+Tests isolate app state and mock HTTP; they need no real credentials or running coding tool. Coverage includes long paste, All → Delete, API settings, review history and errors, `$EDITOR` handoff for Claude Code, Pi, and Antigravity, and theme consistency across all signature palettes.
 
 ## Local installation
 
-`uv tool install --force --editable .` installs `ghostwriter`, `ghostwriter-pi`, `ghostwriter-agy`, and `ghostwriter-edit`. Rerun it after runtime dependencies change.
+`uv tool install --force --editable .` installs `ghostwriter`, `ghostwriter-pi`, `ghostwriter-agy`, `ghostwriter-claude`, and `ghostwriter-edit`. Rerun it after runtime dependencies change.
 
-`./scripts/setup` reuses existing CLI commands or installs them if any are missing. It can configure Pi (via a scoped shell-profile wrapper) and Antigravity CLI (`~/.gemini/antigravity-cli/settings.json`) without syncing the development environment.
+`./scripts/setup` reuses existing CLI commands or installs them if any are missing. It can configure Pi (via a scoped shell-profile wrapper), Antigravity CLI (`~/.gemini/antigravity-cli/settings.json`), and Claude Code (`env.VISUAL` in `~/.claude/settings.json`) without syncing the development environment.
 
 ## Troubleshooting
 
 - Rewrite errors: open **Settings → Configure rewrite API**. Check the key, endpoint, model, account balance, and context or output limits.
-- External editor not opening on `Ctrl+G`: verify `VISUAL` or `EDITOR` in your shell (`echo "$VISUAL" "$EDITOR"`) or `"editor"` in `~/.gemini/antigravity-cli/settings.json`, and restart the calling CLI after changing environment variables.
+- External editor not opening on `Ctrl+G`: verify `VISUAL` or `EDITOR` in your shell (`echo "$VISUAL" "$EDITOR"`), `"editor"` in `~/.gemini/antigravity-cli/settings.json`, or `env.VISUAL` in `~/.claude/settings.json`, and restart the calling CLI after changing environment variables.
 - Terminal input: use a terminal with mouse reporting and bracketed paste. Multiplexers must pass these events through.
 
 ## Changes and releases
 
 Add migration tests before changing persisted data. Keep all colors defined through `src/ghostwriter/themes.py` variables rather than hardcoded values.
 
-Before release, update package versions and the changelog, run checks and builds, inspect package contents, and verify `Ctrl+G` round-trips in Pi and Antigravity CLI.
+Before release, update package versions and the changelog, run checks and builds, inspect package contents, and verify `Ctrl+G` round-trips in Claude Code, Pi, and Antigravity CLI.
 
 To uninstall:
 

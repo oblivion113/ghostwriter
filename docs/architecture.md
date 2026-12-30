@@ -6,7 +6,7 @@ Textual editor → Draft + attachments
   └─ EditorSession / Clipboard → formatted prompt output
 ```
 
-Composition, rewriting, and delivery are separate. Every coding CLI (Pi, Antigravity CLI, and other terminal tools) connects through standard `$EDITOR` (`Ctrl+G`) handoff (`--edit`), while standalone mode delivers through the system clipboard (`F5` / `Ctrl+Enter`). There is no background daemon, Unix socket bridge, or target-session registry.
+Composition, rewriting, and delivery are separate. Every coding CLI (Claude Code, Pi, Antigravity CLI, and other terminal tools) connects through standard `$EDITOR` (`Ctrl+G`) handoff (`--edit`), while standalone mode delivers through the system clipboard (`F5` / `Ctrl+Enter`). There is no background daemon, Unix socket bridge, or target-session registry.
 
 ## Boundaries
 

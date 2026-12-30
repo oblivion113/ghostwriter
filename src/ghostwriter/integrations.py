@@ -55,8 +55,19 @@ def _default_pi_agent_dir() -> Path:
     return Path.home() / ".pi" / "agent"
 
 
+def default_claude_dir() -> Path:
+    configured = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
+    if configured:
+        return Path(configured).expanduser()
+    return Path.home() / ".claude"
+
+
 def default_skill_directories() -> tuple[Path, ...]:
-    return (_default_pi_agent_dir() / "skills", Path.home() / ".gemini/config/skills")
+    return (
+        _default_pi_agent_dir() / "skills",
+        Path.home() / ".gemini/config/skills",
+        default_claude_dir() / "skills",
+    )
 
 
 def _default_antigravity_settings_path() -> Path:
@@ -114,6 +125,22 @@ def _atomic_write_json(path: Path, data: dict[str, object]) -> None:
         default_mode=0o600,
         preserve_mode=False,
     )
+
+
+def _read_json_settings(path: Path) -> dict[str, object]:
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise ValueError(
+            f"Invalid JSON in {path}; fix it before updating automatically"
+        ) from error
+    if not isinstance(data, dict):
+        raise TypeError(f"{path} must contain a JSON object")
+    return data
 
 
 class PiIntegration:
@@ -242,21 +269,6 @@ class AntigravityIntegration:
         self.settings_path = (settings_path or _default_antigravity_settings_path()).expanduser()
         self.editor_command = editor_command
 
-    def _read_settings(self) -> dict[str, object]:
-        try:
-            raw = self.settings_path.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            return {}
-        try:
-            data = json.loads(raw)
-        except json.JSONDecodeError as error:
-            raise ValueError(
-                f"Invalid JSON in {self.settings_path}; fix it before updating automatically"
-            ) from error
-        if not isinstance(data, dict):
-            raise TypeError(f"{self.settings_path} must contain a JSON object")
-        return data
-
     def _is_ghostwriter_editor(self, value: object) -> bool:
         if not isinstance(value, str):
             return False
@@ -273,7 +285,7 @@ class AntigravityIntegration:
         configured = False
         if detected:
             try:
-                settings = self._read_settings()
+                settings = _read_json_settings(self.settings_path)
                 configured = self._is_ghostwriter_editor(settings.get("editor"))
             except (OSError, TypeError, ValueError):
                 configured = False
@@ -294,7 +306,7 @@ class AntigravityIntegration:
         )
 
     def configure(self) -> str:
-        settings = self._read_settings()
+        settings = _read_json_settings(self.settings_path)
         settings["editor"] = self.editor_command
         _atomic_write_json(self.settings_path, settings)
         return (
@@ -305,7 +317,7 @@ class AntigravityIntegration:
     def unconfigure(self) -> str:
         if not self.settings_path.exists():
             return "Antigravity CLI settings file does not exist; nothing to change."
-        settings = self._read_settings()
+        settings = _read_json_settings(self.settings_path)
         if self._is_ghostwriter_editor(settings.get("editor")):
             settings.pop("editor", None)
             _atomic_write_json(self.settings_path, settings)
@@ -313,11 +325,100 @@ class AntigravityIntegration:
         return "Antigravity CLI editor setting is managed by another tool; left untouched."
 
 
+class ClaudeCodeIntegration:
+    """Bind Claude Code's Ctrl+G through the "env" block of its user settings.
+
+    Claude Code applies this block to itself at startup and prefers VISUAL over EDITOR, so the
+    binding needs no shell wrapper. ghostwriter-claude passes files other than the prompt,
+    such as plans and CLAUDE.md from /memory, on to the regular editor.
+    """
+
+    id = "claude"
+    name = "Claude Code (Ctrl+G)"
+
+    def __init__(
+        self,
+        *,
+        settings_path: Path | None = None,
+        editor_command: str = "ghostwriter-claude",
+    ) -> None:
+        self.settings_path = (settings_path or default_claude_dir() / "settings.json").expanduser()
+        self.editor_command = editor_command
+
+    @property
+    def summary(self) -> str:
+        return f'Set "env.VISUAL": "{self.editor_command}" in {self.settings_path} for Ctrl+G'
+
+    def _read(self) -> tuple[dict[str, object], dict[str, object]]:
+        settings = _read_json_settings(self.settings_path)
+        env = settings.get("env", {})
+        if not isinstance(env, dict):
+            raise TypeError(f'"env" in {self.settings_path} must be a JSON object')
+        return settings, env
+
+    def _write(self, settings: dict[str, object]) -> None:
+        # Resolve first so a settings file symlinked from a dotfiles repository stays a symlink.
+        _atomic_write_text(
+            self.settings_path.resolve(),
+            json.dumps(settings, indent=2, ensure_ascii=False) + "\n",
+        )
+
+    @staticmethod
+    def _is_ghostwriter_editor(env: dict[str, object]) -> bool:
+        return str(env.get("VISUAL", "")).strip().startswith("ghostwriter")
+
+    def detect(self) -> HarnessStatus:
+        claude_bin = shutil.which("claude")
+        try:
+            has_dir = self.settings_path.parent.is_dir()
+        except OSError:
+            has_dir = False
+        detected = claude_bin is not None or has_dir
+        try:
+            configured = detected and self._is_ghostwriter_editor(self._read()[1])
+        except (OSError, TypeError, ValueError):
+            configured = False
+        if not detected:
+            detail = "claude not found on PATH"
+        elif configured:
+            detail = f"Configured in {self.settings_path}"
+        else:
+            detail = f"Found {claude_bin or self.settings_path.parent} (not configured)"
+        return HarnessStatus(
+            id=self.id,
+            name=self.name,
+            detected=detected,
+            configured=configured,
+            summary=self.summary,
+            detail=detail,
+        )
+
+    def configure(self) -> str:
+        settings, env = self._read()
+        settings["env"] = {**env, "VISUAL": self.editor_command}
+        self._write(settings)
+        return (
+            f'Set "env.VISUAL": "{self.editor_command}" in {self.settings_path}. '
+            "Restart claude, then press Ctrl+G to compose in Ghostwriter."
+        )
+
+    def unconfigure(self) -> str:
+        settings, env = self._read()
+        if not self._is_ghostwriter_editor(env):
+            return "Claude Code's VISUAL is not set to Ghostwriter; left untouched."
+        del env["VISUAL"]
+        if not env:
+            del settings["env"]
+        self._write(settings)
+        return f"Removed Ghostwriter editor setting from {self.settings_path}."
+
+
 def default_integrations() -> tuple[HarnessIntegration, ...]:
     """Return all supported harness integrations in display order."""
     return (
         PiIntegration(),
         AntigravityIntegration(),
+        ClaudeCodeIntegration(),
     )
 
 
