@@ -41,7 +41,7 @@ def test_setup_reuses_installed_commands(
 ) -> None:
     directory = tmp_path / location
     directory.mkdir(exist_ok=True)
-    for name in ("ghostwriter", "ghostwriter-pi", "ghostwriter-agy", "ghostwriter-claude", "ghostwriter-edit"):
+    for name in ("wellspring", "wellspring-pi", "wellspring-agy", "wellspring-claude", "wellspring-edit"):
         (directory / name).symlink_to(sys.executable)
 
     for _ in range(2):
@@ -56,9 +56,9 @@ def test_setup_reuses_installed_commands(
 
     assert not (tmp_path / "installs").exists()
     assert not (tmp_path / ".zshrc").exists()
-    assert (tmp_path / ".pi/agent/extensions/ghostwriter-prompt.ts").is_file()
+    assert (tmp_path / ".pi/agent/extensions/wellspring-prompt.ts").is_file()
     settings = tmp_path / ".gemini/antigravity-cli/settings.json"
-    assert json.loads(settings.read_text())["editor"] == "ghostwriter-agy"
+    assert json.loads(settings.read_text())["editor"] == "wellspring-agy"
 
 
 def test_setup_lists_without_installing_and_installs_on_first_use(

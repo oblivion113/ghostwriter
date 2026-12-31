@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 from textual.widgets import Checkbox
 
-from ghostwriter.app import GhostwriterApp
-from ghostwriter.integration_screens import IntegrationsScreen
-from ghostwriter.integrations import (
+from wellspring.app import WellspringApp
+from wellspring.integration_screens import IntegrationsScreen
+from wellspring.integrations import (
     AntigravityIntegration,
     ClaudeCodeIntegration,
     HarnessStatus,
@@ -26,7 +26,7 @@ def test_pi_installs_only_the_prompt_extension(tmp_path: Path, monkeypatch: pyte
     original = '{"externalEditor": "code --wait"}'
     settings.write_text(original)
     integration = PiIntegration(profile_path=profile)
-    extension = agent_dir / "extensions/ghostwriter-prompt.ts"
+    extension = agent_dir / "extensions/wellspring-prompt.ts"
     assert integration.detect().detected and not integration.detect().configured
 
     assert str(extension) in integration.configure()
@@ -65,7 +65,7 @@ def test_pi_removes_only_the_legacy_wrapper(tmp_path: Path, action: str) -> None
 
 
 def test_pi_leaves_foreign_extension_untouched(tmp_path: Path) -> None:
-    extension = tmp_path / "extensions/ghostwriter-prompt.ts"
+    extension = tmp_path / "extensions/wellspring-prompt.ts"
     extension.parent.mkdir()
     extension.write_text("// local extension\n")
     integration = PiIntegration(profile_path=tmp_path / "config.fish", agent_dir=tmp_path)
@@ -87,7 +87,7 @@ def test_antigravity_integration_detects_configures_and_unconfigures_safely(
         encoding="utf-8",
     )
     monkeypatch.setattr(
-        "ghostwriter.integrations.shutil.which",
+        "wellspring.integrations.shutil.which",
         lambda name: "/usr/local/bin/agy" if name == "agy" else None,
     )
 
@@ -97,9 +97,9 @@ def test_antigravity_integration_detects_configures_and_unconfigures_safely(
     assert before.configured is False
 
     message = integration.configure()
-    assert "ghostwriter-agy" in message
+    assert "wellspring-agy" in message
     saved = json.loads(settings_path.read_text(encoding="utf-8"))
-    assert saved == {"theme": "dark", "model": "pro", "editor": "ghostwriter-agy"}
+    assert saved == {"theme": "dark", "model": "pro", "editor": "wellspring-agy"}
     assert settings_path.stat().st_mode & 0o777 == 0o600
     assert integration.detect().configured is True
 
@@ -147,7 +147,7 @@ def test_claude_integration_round_trip_preserves_other_settings_and_symlink(
 
     assert json.loads(target.read_text(encoding="utf-8")) == {
         "theme": "dark",
-        "env": {"FOO": "1", "VISUAL": "ghostwriter-claude"},
+        "env": {"FOO": "1", "VISUAL": "wellspring-claude"},
     }
     assert integration.detect().configured is True
 
@@ -162,7 +162,7 @@ def test_claude_integration_starts_from_missing_settings(tmp_path: Path) -> None
 
     integration.configure()
     assert json.loads(settings_path.read_text(encoding="utf-8")) == {
-        "env": {"VISUAL": "ghostwriter-claude"}
+        "env": {"VISUAL": "wellspring-claude"}
     }
     integration.unconfigure()
     assert json.loads(settings_path.read_text(encoding="utf-8")) == {}
@@ -225,7 +225,7 @@ async def test_settings_integrations_dialog_is_strictly_opt_in() -> None:
         "other", "Other CLI", "Other summary", detected=False, configured=False
     )
 
-    app = GhostwriterApp(integrations=(pi, agy, missing))
+    app = WellspringApp(integrations=(pi, agy, missing))
 
     async with app.run_test(size=(120, 40)) as pilot:
         commands = {cmd.title: cmd for cmd in app.get_system_commands(app.screen)}

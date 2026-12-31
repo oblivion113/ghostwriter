@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from ghostwriter.files import (
+from wellspring.files import (
     MAX_PREVIEW_BYTES,
     FileCompletion,
     FileSearchIndex,
@@ -43,7 +43,7 @@ def test_python_index_fallback_skips_hidden_and_generated_directories(
     for path in (visible, hidden, cached):
         path.parent.mkdir(exist_ok=True)
         path.write_text("data", encoding="utf-8")
-    monkeypatch.setattr("ghostwriter.files.shutil.which", lambda _name: None)
+    monkeypatch.setattr("wellspring.files.shutil.which", lambda _name: None)
 
     assert build_file_index(tmp_path) == ["src/", "src/visible.py"]
 
@@ -67,7 +67,7 @@ def test_fd_index_requests_directories_and_bypasses_vcs_excludes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("ghostwriter.files.shutil.which", lambda _name: "/bin/fd")
+    monkeypatch.setattr("wellspring.files.shutil.which", lambda _name: "/bin/fd")
 
     def fake_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         assert "--type=file" in command
@@ -75,7 +75,7 @@ def test_fd_index_requests_directories_and_bypasses_vcs_excludes(
         assert "--no-ignore-vcs" in command
         return subprocess.CompletedProcess(command, 0, b"src/\0src/app.py\0", b"")
 
-    monkeypatch.setattr("ghostwriter.files.subprocess.run", fake_run)
+    monkeypatch.setattr("wellspring.files.subprocess.run", fake_run)
 
     assert build_file_index(tmp_path) == ["src/", "src/app.py"]
 
@@ -84,22 +84,22 @@ def test_fzf_ranks_non_contiguous_path_matches(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    source = tmp_path / "src" / "ghostwriter" / "app.py"
+    source = tmp_path / "src" / "wellspring" / "app.py"
     source.parent.mkdir(parents=True)
     source.touch()
 
-    monkeypatch.setattr("ghostwriter.files.shutil.which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr("wellspring.files.shutil.which", lambda name: f"/bin/{name}")
 
     def fake_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
-        assert "--filter=gapp" in command
-        assert kwargs["input"] == b"src/ghostwriter/app.py\0"
-        return subprocess.CompletedProcess(command, 0, b"src/ghostwriter/app.py\0", b"")
+        assert "--filter=wapp" in command
+        assert kwargs["input"] == b"src/wellspring/app.py\0"
+        return subprocess.CompletedProcess(command, 0, b"src/wellspring/app.py\0", b"")
 
-    monkeypatch.setattr("ghostwriter.files.subprocess.run", fake_run)
+    monkeypatch.setattr("wellspring.files.subprocess.run", fake_run)
 
-    matches = find_file_completions(tmp_path, "gapp", ["src/ghostwriter/app.py"])
+    matches = find_file_completions(tmp_path, "wapp", ["src/wellspring/app.py"])
 
-    assert matches == [FileCompletion(source, "src/ghostwriter/app.py")]
+    assert matches == [FileCompletion(source, "src/wellspring/app.py")]
 
 
 def test_fzf_preserves_files_folder_priority_before_limiting_results(
@@ -111,13 +111,13 @@ def test_fzf_preserves_files_folder_priority_before_limiting_results(
         root.mkdir()
         (root / "match.md").touch()
     index = FileSearchIndex.build(folder, search_roots=(extra,), indexer="python")
-    monkeypatch.setattr("ghostwriter.files.shutil.which", lambda name: "/bin/fzf")
+    monkeypatch.setattr("wellspring.files.shutil.which", lambda name: "/bin/fzf")
 
     def reversed_results(command, **kwargs):
         labels = kwargs["input"].rstrip(b"\0").split(b"\0")
         return subprocess.CompletedProcess(command, 0, b"\0".join(reversed(labels)) + b"\0")
 
-    monkeypatch.setattr("ghostwriter.files.subprocess.run", reversed_results)
+    monkeypatch.setattr("wellspring.files.subprocess.run", reversed_results)
     result = index.search("match", fzf_options=("--exact",), limit=1)
     assert [match.path for match in result] == [folder / "match.md"]
 
@@ -166,10 +166,10 @@ def test_system_search_excludes_project_paths(
     outside.parent.mkdir()
     outside.touch()
     monkeypatch.setattr(
-        "ghostwriter.files.search_system_file_index",
+        "wellspring.files.search_system_file_index",
         lambda _query, **_kwargs: [str(outside), str(inside)],
     )
-    monkeypatch.setattr("ghostwriter.files.shutil.which", lambda _name: None)
+    monkeypatch.setattr("wellspring.files.shutil.which", lambda _name: None)
 
     matches = find_system_file_completions(project, "bug-report")
 
@@ -219,15 +219,15 @@ def test_file_search_index_fuzzy_matches_non_contiguous_without_fzf(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    target = tmp_path / "src" / "ghostwriter" / "app.py"
+    target = tmp_path / "src" / "wellspring" / "app.py"
     target.parent.mkdir(parents=True)
     target.write_text("pass", encoding="utf-8")
-    monkeypatch.setattr("ghostwriter.files.shutil.which", lambda _name: None)
+    monkeypatch.setattr("wellspring.files.shutil.which", lambda _name: None)
 
     index = FileSearchIndex.build(tmp_path)
-    matches = index.search("gwapp")
+    matches = index.search("wsapp")
 
-    assert matches == [FileCompletion(target, "src/ghostwriter/app.py")]
+    assert matches == [FileCompletion(target, "src/wellspring/app.py")]
 
 
 def test_rg_indexer_fallback_builds_files_and_parent_directories(
@@ -235,7 +235,7 @@ def test_rg_indexer_fallback_builds_files_and_parent_directories(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "ghostwriter.files.shutil.which",
+        "wellspring.files.shutil.which",
         lambda name: "/bin/rg" if name == "rg" else None,
     )
 
@@ -243,14 +243,14 @@ def test_rg_indexer_fallback_builds_files_and_parent_directories(
         assert command[0] == "/bin/rg"
         assert "--files" in command
         assert "--null" in command
-        return subprocess.CompletedProcess(command, 0, b"src/ghostwriter/app.py\0", b"")
+        return subprocess.CompletedProcess(command, 0, b"src/wellspring/app.py\0", b"")
 
-    monkeypatch.setattr("ghostwriter.files.subprocess.run", fake_run)
+    monkeypatch.setattr("wellspring.files.subprocess.run", fake_run)
 
     assert build_file_index(tmp_path) == [
         "src/",
-        "src/ghostwriter/",
-        "src/ghostwriter/app.py",
+        "src/wellspring/",
+        "src/wellspring/app.py",
     ]
 
 

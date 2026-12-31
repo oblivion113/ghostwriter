@@ -282,7 +282,7 @@ class PromptTextArea(TextArea):
         self.navigator = DocumentNavigator(self.wrapped_document)
         self._rewrap_and_refresh_virtual_size()
 
-    def _token_styles(self, app: GhostwriterApp) -> tuple[Style, Style, Style]:
+    def _token_styles(self, app: WellspringApp) -> tuple[Style, Style, Style]:
         if self._style_cache_theme != app.theme or self._attachment_style is None:
             self._attachment_style = self.get_component_rich_style("prompt-attachment")
             self._skill_style = self.get_component_rich_style("prompt-skill")
@@ -296,7 +296,7 @@ class PromptTextArea(TextArea):
         if "@" not in plain and "/" not in plain:
             return line
         app = self.app
-        if not isinstance(app, GhostwriterApp):
+        if not isinstance(app, WellspringApp):
             return line
         attachment_style, skill_style, template_style = self._token_styles(app)
         if "@" in plain and app.draft.attachments:
@@ -318,17 +318,17 @@ class PromptTextArea(TextArea):
 
     def _on_key(self, event: events.Key) -> None:
         app = self.app
-        if isinstance(app, GhostwriterApp) and app._handle_completion_key(event.key):
+        if isinstance(app, WellspringApp) and app._handle_completion_key(event.key):
             event.stop()
             event.prevent_default()
 
 
-class GhostwriterApp(App[None]):
+class WellspringApp(App[None]):
     TITLE = ""
     SUB_TITLE = ""
     ENABLE_COMMAND_PALETTE = False
-    SUSPENDED_SCREEN_CLASS = "ghostwriter-suspended"
-    CSS_PATH = "ghostwriter.tcss"
+    SUSPENDED_SCREEN_CLASS = "wellspring-suspended"
+    CSS_PATH = "wellspring.tcss"
     SIGNATURE_THEMES = frozenset(UI_THEMES)
 
     BINDINGS: ClassVar[list[Binding]] = [
@@ -432,7 +432,7 @@ class GhostwriterApp(App[None]):
         return True
 
     def get_system_commands(self, screen: Screen) -> Iterable[SystemCommand]:
-        """List Ghostwriter's settings without Textual's widget layout commands."""
+        """List Wellspring's settings without Textual's widget layout commands."""
         yield SystemCommand(
             "Customize folders",
             "Change the Prompt folder and global Skill folders",
@@ -451,7 +451,7 @@ class GhostwriterApp(App[None]):
         )
         yield SystemCommand(
             "Open config",
-            "Open Ghostwriter's configuration file in the default editor",
+            "Open Wellspring's configuration file in the default editor",
             self._open_config_command,
         )
         yield SystemCommand(
@@ -459,7 +459,7 @@ class GhostwriterApp(App[None]):
             "Reload config, Prompts, Skills, and file search",
             self._reload_config_command,
         )
-        yield SystemCommand("Quit", "Exit Ghostwriter", self.action_quit)
+        yield SystemCommand("Quit", "Exit Wellspring", self.action_quit)
 
     def action_help(self) -> None:
         self.screen.set_focus(self._prompt_editor)

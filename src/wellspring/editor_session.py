@@ -67,6 +67,6 @@ class EditorSession:
 
     def write(self, text: str) -> None:
         self.edit_path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.edit_path.with_name(f".{self.edit_path.name}.ghostwriter-tmp")
+        temporary = self.edit_path.with_name(f".{self.edit_path.name}.wellspring-tmp")
         temporary.write_text(text, encoding="utf-8")
         temporary.replace(self.edit_path)

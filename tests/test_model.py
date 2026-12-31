@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from ghostwriter.model import Attachment, Draft, refresh_attachment_editor_paths
+from wellspring.model import Attachment, Draft, refresh_attachment_editor_paths
 
 
 def test_version_one_draft_migrates_verbose_attachment_marker() -> None:

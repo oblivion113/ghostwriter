@@ -9,8 +9,8 @@ from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import Button, Input, Label, Static
 
-from ghostwriter.config import RewriteApiConfig
-from ghostwriter.settings_screens import SettingsPopup
+from wellspring.config import RewriteApiConfig
+from wellspring.settings_screens import SettingsPopup
 
 
 class ApiSettingsScreen(SettingsPopup[None]):

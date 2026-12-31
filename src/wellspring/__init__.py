@@ -11,10 +11,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .app import GhostwriterApp
+    from .app import WellspringApp
 
 __all__ = [
-    "GhostwriterApp",
+    "WellspringApp",
     "main",
     "main_antigravity_edit",
     "main_claude_edit",
@@ -24,10 +24,10 @@ __all__ = [
 
 
 def __getattr__(name: str) -> object:
-    if name == "GhostwriterApp":
-        from .app import GhostwriterApp
+    if name == "WellspringApp":
+        from .app import WellspringApp
 
-        return GhostwriterApp
+        return WellspringApp
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -73,7 +73,7 @@ def _ensure_tty_stdio() -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        prog="ghostwriter",
+        prog="wellspring",
         description=(
             "Compose and rewrite prompts for coding CLIs; supports $EDITOR (Ctrl+G) "
             "mode for Claude Code, Pi, and Antigravity CLI, plus standalone clipboard copy."
@@ -101,9 +101,9 @@ def main() -> None:
     )
     args = parser.parse_args()
     _ensure_tty_stdio()
-    from .app import GhostwriterApp
+    from .app import WellspringApp
 
-    GhostwriterApp(
+    WellspringApp(
         initial_paths=args.paths,
         edit_path=args.edit,
         edit_caller=args.caller,
@@ -113,28 +113,28 @@ def main() -> None:
 def _run_editor_wrapper(prog: str, caller: str | None) -> None:
     parser = argparse.ArgumentParser(
         prog=prog,
-        description="Single-command $EDITOR entry point for Ghostwriter.",
+        description="Single-command $EDITOR entry point for Wellspring.",
     )
     parser.add_argument("file", type=Path, help="Temporary file passed by the calling CLI")
     args = parser.parse_args()
     _ensure_tty_stdio()
-    from .app import GhostwriterApp
+    from .app import WellspringApp
 
-    GhostwriterApp(edit_path=args.file, edit_caller=caller).run()
+    WellspringApp(edit_path=args.file, edit_caller=caller).run()
 
 
 def main_edit() -> None:
-    _run_editor_wrapper("ghostwriter-edit", None)
+    _run_editor_wrapper("wellspring-edit", None)
 
 
 def _resolve_regular_editor(fallbacks: Sequence[list[str]]) -> list[str] | None:
-    """Return $EDITOR or the first available fallback; never Ghostwriter itself."""
+    """Return $EDITOR or the first available fallback; never Wellspring itself."""
     try:
         env_editor = shlex.split(os.environ.get("EDITOR", ""))
     except ValueError:
         env_editor = []
     for command in (env_editor, *fallbacks):
-        if not command or Path(command[0]).name.startswith("ghostwriter"):
+        if not command or Path(command[0]).name.startswith("wellspring"):
             continue
         if executable := shutil.which(command[0]):
             return [executable, *command[1:]]
@@ -153,9 +153,9 @@ def main_antigravity_edit() -> None:
             fallbacks = (["edit"], ["notepad"]) if os.name == "nt" else (["vim"], ["vi"])
             editor = _resolve_regular_editor(fallbacks)
             if editor is None:
-                sys.exit("ghostwriter-agy: no regular editor found; set EDITOR")
+                sys.exit("wellspring-agy: no regular editor found; set EDITOR")
             sys.exit(subprocess.run([*editor, str(path)], check=False).returncode)
-    _run_editor_wrapper("ghostwriter-agy", None)
+    _run_editor_wrapper("wellspring-agy", None)
 
 
 def _claude_fallback_editors(path: Path) -> tuple[list[str], ...]:
@@ -173,9 +173,9 @@ def main_claude_edit() -> None:
         if not path.name.startswith("claude-prompt-"):
             editor = _resolve_regular_editor(_claude_fallback_editors(path))
             if editor is None:
-                sys.exit("ghostwriter-claude: no regular editor found; set EDITOR")
+                sys.exit("wellspring-claude: no regular editor found; set EDITOR")
             sys.exit(subprocess.run([*editor, str(path)], check=False).returncode)
-    _run_editor_wrapper("ghostwriter-claude", None)
+    _run_editor_wrapper("wellspring-claude", None)
 
 
 def main_pi_edit() -> None:
@@ -186,6 +186,6 @@ def main_pi_edit() -> None:
             fallbacks = (["notepad"],) if os.name == "nt" else (["nano"], ["vi"])
             editor = _resolve_regular_editor(fallbacks)
             if editor is None:
-                sys.exit("ghostwriter-pi: no regular editor found; set EDITOR")
+                sys.exit("wellspring-pi: no regular editor found; set EDITOR")
             sys.exit(subprocess.run([*editor, str(path)], check=False).returncode)
-    _run_editor_wrapper("ghostwriter-pi", "pi")
+    _run_editor_wrapper("wellspring-pi", "pi")

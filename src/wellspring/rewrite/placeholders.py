@@ -5,7 +5,7 @@ import secrets
 from collections import Counter
 from dataclasses import dataclass
 
-from ghostwriter.model import Attachment
+from wellspring.model import Attachment
 
 
 class PlaceholderIntegrityError(ValueError):
@@ -41,12 +41,12 @@ class AttachmentProtector:
         bindings: list[PlaceholderBinding] = []
         if self._token_pattern is not None:
             for index, match in enumerate(self._token_pattern.finditer(text)):
-                placeholder = f"__GW_{self.nonce}_ATTACHMENT_{index:04d}__"
+                placeholder = f"__WS_{self.nonce}_ATTACHMENT_{index:04d}__"
                 bindings.append(PlaceholderBinding(placeholder, match.group(0)))
         self.bindings = bindings
         self._expected_counts = Counter(binding.editor_token for binding in bindings)
         self._placeholder_pattern = re.compile(
-            rf"__GW_{re.escape(self.nonce)}_ATTACHMENT_\d{{4}}__"
+            rf"__WS_{re.escape(self.nonce)}_ATTACHMENT_\d{{4}}__"
         )
 
     def protect(self, text: str) -> str:

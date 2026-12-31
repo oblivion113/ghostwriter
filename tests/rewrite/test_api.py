@@ -6,8 +6,8 @@ import json
 import httpx
 import pytest
 
-from ghostwriter.config import RewriteApiConfig
-from ghostwriter.rewrite import ChatSession, RewriteApiError
+from wellspring.config import RewriteApiConfig
+from wellspring.rewrite import ChatSession, RewriteApiError
 
 
 def completion(content: str = "Rewritten", reason: str = "stop") -> httpx.Response:
@@ -18,7 +18,7 @@ def completion(content: str = "Rewritten", reason: str = "stop") -> httpx.Respon
 
 @pytest.mark.asyncio
 async def test_api_sends_system_prompt_and_full_history(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GHOSTWRITER_API_KEY", "test-key")
+    monkeypatch.setenv("WELLSPRING_API_KEY", "test-key")
     requests: list[dict] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -49,7 +49,7 @@ async def test_api_sends_system_prompt_and_full_history(monkeypatch: pytest.Monk
 
 @pytest.mark.asyncio
 async def test_missing_key_fails_without_network(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("GHOSTWRITER_API_KEY", raising=False)
+    monkeypatch.delenv("WELLSPRING_API_KEY", raising=False)
     monkeypatch.setenv("DEEPSEEK_API_KEY", "unrelated-key-must-not-be-used")
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -57,7 +57,7 @@ async def test_missing_key_fails_without_network(monkeypatch: pytest.MonkeyPatch
 
     session = ChatSession(RewriteApiConfig(), "system", transport=httpx.MockTransport(handle))
     try:
-        with pytest.raises(RewriteApiError, match="GHOSTWRITER_API_KEY"):
+        with pytest.raises(RewriteApiError, match="WELLSPRING_API_KEY"):
             await session.prompt("draft")
         assert len(session.messages) == 1
     finally:
@@ -104,7 +104,7 @@ async def test_invalid_or_incomplete_output_is_not_committed(response: httpx.Res
 async def test_failed_turn_can_be_retried_and_key_config_overrides_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("GHOSTWRITER_API_KEY", "environment-key")
+    monkeypatch.setenv("WELLSPRING_API_KEY", "environment-key")
     requests: list[dict] = []
 
     def handle(request: httpx.Request) -> httpx.Response:

@@ -11,20 +11,20 @@ from textual._cells import cell_len
 from textual.containers import VerticalScroll
 from textual.widgets import Input, OptionList, Static
 
-from ghostwriter.app import GhostwriterApp
-from ghostwriter.config import ConfigStore, GhostwriterConfig, PromptTemplateConfig
-from ghostwriter.model import Draft
-from ghostwriter.prompt_screens import PromptTemplateScreen
-from ghostwriter.settings_screens import KeymapScreen, SettingsMenu
-from ghostwriter.storage import DraftStore
-from ghostwriter.themes import get_palette
+from wellspring.app import WellspringApp
+from wellspring.config import ConfigStore, PromptTemplateConfig, WellspringConfig
+from wellspring.model import Draft
+from wellspring.prompt_screens import PromptTemplateScreen
+from wellspring.settings_screens import KeymapScreen, SettingsMenu
+from wellspring.storage import DraftStore
+from wellspring.themes import get_palette
 
 
 @pytest.mark.asyncio
 async def test_adding_file_inserts_marker_at_cursor(tmp_path: Path) -> None:
     source = tmp_path / "context.md"
     source.write_text("context", encoding="utf-8")
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="before after")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -62,7 +62,7 @@ async def test_adding_file_inserts_marker_at_cursor(tmp_path: Path) -> None:
 async def test_pasting_file_path_inserts_literal_text_without_attaching(tmp_path: Path) -> None:
     source = tmp_path / "context notes.md"
     source.write_text("context", encoding="utf-8")
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="Review: ")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -78,7 +78,7 @@ async def test_pasting_file_path_inserts_literal_text_without_attaching(tmp_path
 
 @pytest.mark.asyncio
 async def test_plain_paste_is_inserted_once(tmp_path: Path) -> None:
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -103,7 +103,7 @@ async def test_plain_paste_is_inserted_once(tmp_path: Path) -> None:
 async def test_large_dictation_paste_survives_edit_and_resize(
     tmp_path: Path, text: str,
 ) -> None:
-    app = GhostwriterApp(config_store=ConfigStore(tmp_path / "config.json"))
+    app = WellspringApp(config_store=ConfigStore(tmp_path / "config.json"))
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -123,7 +123,7 @@ async def test_large_dictation_paste_survives_edit_and_resize(
 async def test_select_all_delete_removes_input_and_references_but_not_files(tmp_path: Path) -> None:
     source = tmp_path / "context.txt"
     source.write_text("Keep this file")
-    app = GhostwriterApp(config_store=ConfigStore(tmp_path / "config.json"))
+    app = WellspringApp(config_store=ConfigStore(tmp_path / "config.json"))
     app.draft = Draft(text="Clear me")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -146,7 +146,7 @@ async def test_select_all_delete_removes_input_and_references_but_not_files(tmp_
 @pytest.mark.asyncio
 async def test_unsaved_prompt_is_persisted_on_unmount(tmp_path: Path) -> None:
     store = DraftStore(tmp_path / "draft.json")
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="before")
     app.store = store
 
@@ -160,7 +160,7 @@ async def test_unsaved_prompt_is_persisted_on_unmount(tmp_path: Path) -> None:
 async def test_deleting_last_marker_removes_unreferenced_attachment(tmp_path: Path) -> None:
     source = tmp_path / "context.md"
     source.write_text("context", encoding="utf-8")
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="Review: ")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -178,7 +178,7 @@ async def test_deleting_last_marker_removes_unreferenced_attachment(tmp_path: Pa
 async def test_removing_attachment_deletes_all_matching_markers(tmp_path: Path) -> None:
     source = tmp_path / "context.md"
     source.write_text("context", encoding="utf-8")
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -201,7 +201,7 @@ async def test_removing_attachment_deletes_all_matching_markers(tmp_path: Path) 
 async def test_code_attachment_has_raw_text_preview(tmp_path: Path) -> None:
     source = tmp_path / "example.py"
     source.write_text("def answer():\n    return 42\n", encoding="utf-8")
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -221,7 +221,7 @@ async def test_image_attachments_report_unsupported_preview_when_selected(tmp_pa
     second = tmp_path / "second.jpg"
     first.write_bytes(b"\x89PNG\r\n\x1a\n")
     second.write_bytes(b"\xff\xd8\xff\xd9")
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -250,7 +250,7 @@ async def test_image_attachments_report_unsupported_preview_when_selected(tmp_pa
 async def test_prompt_tab_indents_by_two_spaces_without_losing_focus(tmp_path: Path) -> None:
     source = tmp_path / "notes.md"
     source.write_text("notes", encoding="utf-8")
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -291,7 +291,7 @@ async def test_prompt_tab_indents_by_two_spaces_without_losing_focus(tmp_path: P
 
 @pytest.mark.asyncio
 async def test_target_session_and_top_banner_are_absent(tmp_path: Path) -> None:
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -304,7 +304,7 @@ async def test_target_session_and_top_banner_are_absent(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_narrow_side_pane_scrolls_to_hidden_controls(tmp_path: Path) -> None:
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -338,11 +338,11 @@ async def test_slash_completion_routes_to_skills_and_prompts(
     monkeypatch.chdir(tmp_path)
     config_store = ConfigStore(tmp_path / "config.json")
     config_store.save(
-        GhostwriterConfig(
+        WellspringConfig(
             prompt_templates=PromptTemplateConfig(directory=prompts)
         )
     )
-    app = GhostwriterApp(config_store=config_store)
+    app = WellspringApp(config_store=config_store)
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -395,7 +395,7 @@ async def test_skill_completion_works_mid_prompt_and_styles_inserted_token(
             encoding="utf-8",
         )
     monkeypatch.chdir(tmp_path)
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -440,11 +440,11 @@ async def test_prompt_template_completion_adds_reference_then_f3_expands_it(
     )
     config_store = ConfigStore(tmp_path / "config.json")
     config_store.save(
-        GhostwriterConfig(
+        WellspringConfig(
             prompt_templates=PromptTemplateConfig(directory=prompts)
         )
     )
-    app = GhostwriterApp(config_store=config_store)
+    app = WellspringApp(config_store=config_store)
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -492,11 +492,11 @@ async def test_prompt_picker_inserts_and_expands_without_changing_slash_completi
     )
     config_store = ConfigStore(tmp_path / "config.json")
     config_store.save(
-        GhostwriterConfig(
+        WellspringConfig(
             prompt_templates=PromptTemplateConfig(directory=prompts)
         )
     )
-    app = GhostwriterApp(config_store=config_store)
+    app = WellspringApp(config_store=config_store)
     app.draft = Draft(text="Existing draft")
     app.store = DraftStore(tmp_path / "draft.json")
     opened: list[Path] = []
@@ -554,7 +554,7 @@ async def test_prompt_picker_inserts_and_expands_without_changing_slash_completi
 
 @pytest.mark.asyncio
 async def test_prompt_picker_has_a_safe_empty_state(tmp_path: Path) -> None:
-    app = GhostwriterApp(config_store=ConfigStore(tmp_path / "config.json"))
+    app = WellspringApp(config_store=ConfigStore(tmp_path / "config.json"))
     app.draft = Draft(text="Unchanged")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -589,11 +589,11 @@ async def test_settings_refresh_updates_added_and_deleted_prompt_templates(
     )
     config_store = ConfigStore(tmp_path / "config.json")
     config_store.save(
-        GhostwriterConfig(
+        WellspringConfig(
             prompt_templates=PromptTemplateConfig(directory=prompts)
         )
     )
-    app = GhostwriterApp(config_store=config_store)
+    app = WellspringApp(config_store=config_store)
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -625,11 +625,11 @@ async def test_prompt_refresh_discovers_templates_created_after_launch(
     prompts.mkdir()
     config_store = ConfigStore(tmp_path / "config.json")
     config_store.save(
-        GhostwriterConfig(
+        WellspringConfig(
             prompt_templates=PromptTemplateConfig(directory=prompts)
         )
     )
-    app = GhostwriterApp(config_store=config_store)
+    app = WellspringApp(config_store=config_store)
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -650,7 +650,7 @@ async def test_at_completion_attaches_project_file_with_relative_marker(tmp_path
     source = tmp_path / "src" / "context.md"
     source.parent.mkdir()
     source.write_text("context", encoding="utf-8")
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -680,7 +680,7 @@ async def test_same_filename_in_different_project_folders_stays_unambiguous(
     second.parent.mkdir()
     first.write_text("first", encoding="utf-8")
     second.write_text("second", encoding="utf-8")
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -703,7 +703,7 @@ async def test_second_at_completion_works_on_the_same_line(tmp_path: Path) -> No
     second = tmp_path / "second-context.md"
     first.write_text("first", encoding="utf-8")
     second.write_text("second", encoding="utf-8")
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -736,9 +736,9 @@ async def test_system_file_search_is_debounced_while_typing(
         calls.append(query)
         return []
 
-    monkeypatch.setattr("ghostwriter.app.SYSTEM_COMPLETION_DEBOUNCE", 0.01)
-    monkeypatch.setattr("ghostwriter.app.find_system_file_completions", find_system)
-    app = GhostwriterApp()
+    monkeypatch.setattr("wellspring.app.SYSTEM_COMPLETION_DEBOUNCE", 0.01)
+    monkeypatch.setattr("wellspring.app.find_system_file_completions", find_system)
+    app = WellspringApp()
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -760,7 +760,7 @@ async def test_at_completion_attaches_project_directory(tmp_path: Path) -> None:
     source = tmp_path / "reference-notes"
     source.mkdir()
     (source / "context.md").write_text("context", encoding="utf-8")
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -785,7 +785,7 @@ async def test_at_completion_attaches_project_directory(tmp_path: Path) -> None:
 
 
 def test_settings_omit_textual_layout_commands_and_offer_signature_themes() -> None:
-    app = GhostwriterApp()
+    app = WellspringApp()
 
     command_titles = {
         command.title for command in app.get_system_commands(app.get_default_screen())
@@ -800,7 +800,7 @@ def test_settings_omit_textual_layout_commands_and_offer_signature_themes() -> N
 
 @pytest.mark.asyncio
 async def test_theme_picker_opens_on_current_theme(tmp_path: Path) -> None:
-    app = GhostwriterApp(config_store=ConfigStore(tmp_path / "config.json"))
+    app = WellspringApp(config_store=ConfigStore(tmp_path / "config.json"))
     app.store = DraftStore(tmp_path / "draft.json")
 
     async with app.run_test() as pilot:
@@ -821,7 +821,7 @@ async def test_theme_picker_opens_on_current_theme(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_selected_theme_is_saved_and_restored(tmp_path: Path) -> None:
     config_store = ConfigStore(tmp_path / "config.json")
-    app = GhostwriterApp(config_store=config_store)
+    app = WellspringApp(config_store=config_store)
     app.store = DraftStore(tmp_path / "draft.json")
 
     async with app.run_test() as pilot:
@@ -829,13 +829,13 @@ async def test_selected_theme_is_saved_and_restored(tmp_path: Path) -> None:
         await pilot.pause()
 
     assert config_store.reload().ui.theme == "velvet-plum"
-    restored = GhostwriterApp(config_store=config_store)
+    restored = WellspringApp(config_store=config_store)
     assert restored.theme == "velvet-plum"
 
 
 @pytest.mark.asyncio
 async def test_prompt_soft_wraps_without_horizontal_scrolling(tmp_path: Path) -> None:
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="word " * 100)
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -849,7 +849,7 @@ async def test_prompt_soft_wraps_without_horizontal_scrolling(tmp_path: Path) ->
 
 @pytest.mark.asyncio
 async def test_prompt_wraps_mixed_cjk_text_without_a_phantom_newline(tmp_path: Path) -> None:
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -873,7 +873,7 @@ async def test_prompt_wraps_mixed_cjk_text_without_a_phantom_newline(tmp_path: P
 
 @pytest.mark.asyncio
 async def test_settings_controls_and_dismissal(tmp_path: Path) -> None:
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.store = DraftStore(tmp_path / "draft.json")
     opened: list[bool] = []
     reloaded: list[bool] = []
@@ -919,7 +919,7 @@ async def test_settings_controls_and_dismissal(tmp_path: Path) -> None:
         assert refreshed == [True]
 
 
-def assert_centered_dialog(app: GhostwriterApp) -> None:
+def assert_centered_dialog(app: WellspringApp) -> None:
     region = app.screen.query_one(".settings-dialog").region
     assert 0 < region.x and region.right < app.size.width
     assert 0 < region.y and region.bottom < app.size.height
@@ -929,7 +929,7 @@ def assert_centered_dialog(app: GhostwriterApp) -> None:
 
 @pytest.mark.asyncio
 async def test_settings_and_keymap_resize_and_scroll_without_reflowing_editor(tmp_path: Path) -> None:
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.store = DraftStore(tmp_path / "draft.json")
 
     async with app.run_test(size=(180, 50)) as pilot:
@@ -984,7 +984,7 @@ async def test_settings_and_keymap_resize_and_scroll_without_reflowing_editor(tm
 
 @pytest.mark.asyncio
 async def test_refresh_command_rebuilds_file_index(tmp_path: Path) -> None:
-    app = GhostwriterApp(config_store=ConfigStore(tmp_path / "config.json"))
+    app = WellspringApp(config_store=ConfigStore(tmp_path / "config.json"))
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -1008,7 +1008,7 @@ async def test_refresh_command_rebuilds_file_index(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_all_surfaces_and_buttons_stay_consistent_across_themes(tmp_path: Path) -> None:
-    app = GhostwriterApp(config_store=ConfigStore(tmp_path / "config.json"))
+    app = WellspringApp(config_store=ConfigStore(tmp_path / "config.json"))
     app.draft = Draft(text="Plain text")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -1028,12 +1028,12 @@ async def test_all_surfaces_and_buttons_stay_consistent_across_themes(tmp_path: 
             assert deliver.styles.color.hex == palette.primary_fg.upper()
             assert secondary_btn.styles.background.hex == palette.btn_bg.upper()
             assert secondary_btn.styles.color.hex == palette.btn_fg.upper()
-            assert editor.theme == f"gw-{theme_name}"
+            assert editor.theme == f"ws-{theme_name}"
 
 
 @pytest.mark.asyncio
 async def test_layout_uses_aspect_ratio_and_splitter_is_draggable(tmp_path: Path) -> None:
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -1061,7 +1061,7 @@ async def test_layout_uses_aspect_ratio_and_splitter_is_draggable(tmp_path: Path
         assert settings.region.y < original_toolbar_y
         assert settings.region.y == app.query_one("#select-all").region.y
 
-    compact_app = GhostwriterApp()
+    compact_app = WellspringApp()
     compact_app.draft = Draft(text="")
     compact_app.store = DraftStore(tmp_path / "compact-draft.json")
     async with compact_app.run_test(size=(95, 40)) as pilot:
@@ -1075,7 +1075,7 @@ async def test_layout_uses_aspect_ratio_and_splitter_is_draggable(tmp_path: Path
         assert side_pane.region.right <= workspace.content_region.right
         assert refresh.region.right <= workspace.content_region.right
 
-    tall_app = GhostwriterApp()
+    tall_app = WellspringApp()
     tall_app.draft = Draft(text="")
     tall_app.store = DraftStore(tmp_path / "tall-draft.json")
     async with tall_app.run_test(size=(100, 70)):
@@ -1090,7 +1090,7 @@ async def test_same_file_can_be_referenced_multiple_times_replaced_and_removed(
     second = tmp_path / "second.py"
     first.write_text("first", encoding="utf-8")
     second.write_text("second", encoding="utf-8")
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="Check ")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -1138,10 +1138,10 @@ async def test_copy_button_copies_formatted_prompt_with_resolved_paths(
     source.write_text("notes", encoding="utf-8")
     copied: list[str] = []
     monkeypatch.setattr(
-        "ghostwriter.app.copy_to_system_clipboard",
+        "wellspring.app.copy_to_system_clipboard",
         lambda text: (copied.append(text), True)[1],
     )
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="Line 1\n\nLine 2 ")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -1173,7 +1173,7 @@ async def test_edit_mode_writes_formatted_file_and_preserves_draft_store(
     draft_store = DraftStore(tmp_path / "draft.json")
     draft_store.save(Draft(text="Persistent draft"))
 
-    app = GhostwriterApp(edit_path=edit_file)
+    app = WellspringApp(edit_path=edit_file)
     app.store = draft_store
 
     async with app.run_test(size=(120, 40)) as pilot:
@@ -1197,7 +1197,7 @@ async def test_edit_mode_writes_formatted_file_and_preserves_draft_store(
 async def test_quit_in_edit_mode_leaves_original_file_unchanged(tmp_path: Path) -> None:
     edit_file = tmp_path / "prompt.txt"
     edit_file.write_text("Original", encoding="utf-8")
-    app = GhostwriterApp(edit_path=edit_file)
+    app = WellspringApp(edit_path=edit_file)
     app.store = DraftStore(tmp_path / "draft.json")
 
     async with app.run_test(size=(120, 40)) as pilot:
@@ -1225,7 +1225,7 @@ async def test_pi_edit_mode_preserves_skill_syntax_and_writes_back(
     attached = tmp_path / "main.py"
     attached.write_text("pass", encoding="utf-8")
 
-    app = GhostwriterApp(edit_path=edit_file, edit_caller="pi")
+    app = WellspringApp(edit_path=edit_file, edit_caller="pi")
     app.store = DraftStore(tmp_path / "draft.json")
 
     async with app.run_test(size=(120, 40)) as pilot:
@@ -1266,7 +1266,7 @@ async def test_antigravity_edit_mode_discovers_local_skills_and_formats_slash_co
     attached = tmp_path / "main.py"
     attached.write_text("pass", encoding="utf-8")
 
-    app = GhostwriterApp(edit_path=edit_file, edit_caller="antigravity")
+    app = WellspringApp(edit_path=edit_file, edit_caller="antigravity")
     app.store = DraftStore(tmp_path / "draft.json")
 
     async with app.run_test(size=(120, 40)) as pilot:
@@ -1310,7 +1310,7 @@ async def test_claude_code_edit_mode_formats_only_prompt_buffers(
     edit_file = tmp_path / filename
     edit_file.write_text("Run /skill:blueprint on @main.py", encoding="utf-8")
 
-    app = GhostwriterApp(edit_path=edit_file)
+    app = WellspringApp(edit_path=edit_file)
     async with app.run_test(size=(120, 40)) as pilot:
         assert app.editor_session is not None
         assert app.editor_session.caller == caller
@@ -1346,7 +1346,7 @@ async def test_antigravity_edit_mode_formats_only_prompt_buffers(
     edit_file.parent.mkdir()
     edit_file.write_text("Run /skill:blueprint on @main.py", encoding="utf-8")
 
-    app = GhostwriterApp(edit_path=edit_file)
+    app = WellspringApp(edit_path=edit_file)
     async with app.run_test(size=(120, 40)) as pilot:
         assert app.editor_session is not None
         assert app.editor_session.caller == caller
@@ -1381,7 +1381,7 @@ async def test_antigravity_edit_mode_formats_only_prompt_buffers(
         ),
         (
             "/repo/README.md",
-            "ghostwriter-agy",
+            "wellspring-agy",
             {"vim", "vi"},
             ["/bin/vim", "/repo/README.md"],
         ),
@@ -1393,14 +1393,14 @@ async def test_antigravity_edit_mode_formats_only_prompt_buffers(
         ),
     ],
 )
-def test_antigravity_entry_point_sends_only_prompts_to_ghostwriter(
+def test_antigravity_entry_point_sends_only_prompts_to_wellspring(
     monkeypatch: pytest.MonkeyPatch,
     file: str,
     editor: str,
     available: set[str],
     expected: list[str] | None,
 ) -> None:
-    import ghostwriter
+    import wellspring
 
     composed: list[str] = []
     launched: list[list[str]] = []
@@ -1410,23 +1410,23 @@ def test_antigravity_entry_point_sends_only_prompts_to_ghostwriter(
         return SimpleNamespace(returncode=5)
 
     monkeypatch.setenv("EDITOR", editor)
-    monkeypatch.setattr("ghostwriter.os.name", "posix")
-    monkeypatch.setattr("sys.argv", ["ghostwriter-agy", file])
+    monkeypatch.setattr("wellspring.os.name", "posix")
+    monkeypatch.setattr("sys.argv", ["wellspring-agy", file])
     monkeypatch.setattr(
-        "ghostwriter.shutil.which",
+        "wellspring.shutil.which",
         lambda name: f"/bin/{name}" if name in available else None,
     )
-    monkeypatch.setattr("ghostwriter.subprocess.run", fake_run)
+    monkeypatch.setattr("wellspring.subprocess.run", fake_run)
     monkeypatch.setattr(
-        "ghostwriter._run_editor_wrapper", lambda prog, caller: composed.append(prog)
+        "wellspring._run_editor_wrapper", lambda prog, caller: composed.append(prog)
     )
 
     if expected is None:
-        ghostwriter.main_antigravity_edit()
-        assert composed == ["ghostwriter-agy"] and launched == []
+        wellspring.main_antigravity_edit()
+        assert composed == ["wellspring-agy"] and launched == []
     else:
         with pytest.raises(SystemExit) as exit_info:
-            ghostwriter.main_antigravity_edit()
+            wellspring.main_antigravity_edit()
         assert exit_info.value.code == 5
         assert composed == [] and launched == [expected]
 
@@ -1439,13 +1439,13 @@ def test_antigravity_entry_point_sends_only_prompts_to_ghostwriter(
         ("/cfg/plans/plan.md", "", ["/bin/code", "-w", "/cfg/plans/plan.md"]),
         ("/repo/CLAUDE.md", "nvim -p", ["/bin/nvim", "-p", "/repo/CLAUDE.md"]),
         ("/repo/CLAUDE.md", "", ["/bin/code", "/repo/CLAUDE.md"]),
-        ("/repo/CLAUDE.md", "ghostwriter-claude", ["/bin/code", "/repo/CLAUDE.md"]),
+        ("/repo/CLAUDE.md", "wellspring-claude", ["/bin/code", "/repo/CLAUDE.md"]),
     ],
 )
-def test_claude_entry_point_sends_only_prompts_to_ghostwriter(
+def test_claude_entry_point_sends_only_prompts_to_wellspring(
     monkeypatch: pytest.MonkeyPatch, file: str, editor: str, expected: list[str] | None
 ) -> None:
-    import ghostwriter
+    import wellspring
 
     composed: list[str] = []
     launched: list[list[str]] = []
@@ -1456,19 +1456,19 @@ def test_claude_entry_point_sends_only_prompts_to_ghostwriter(
 
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/cfg")
     monkeypatch.setenv("EDITOR", editor)
-    monkeypatch.setattr("sys.argv", ["ghostwriter-claude", file])
-    monkeypatch.setattr("ghostwriter.shutil.which", lambda name: f"/bin/{name}")
-    monkeypatch.setattr("ghostwriter.subprocess.run", fake_run)
+    monkeypatch.setattr("sys.argv", ["wellspring-claude", file])
+    monkeypatch.setattr("wellspring.shutil.which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr("wellspring.subprocess.run", fake_run)
     monkeypatch.setattr(
-        "ghostwriter._run_editor_wrapper", lambda prog, caller: composed.append(prog)
+        "wellspring._run_editor_wrapper", lambda prog, caller: composed.append(prog)
     )
 
     if expected is None:
-        ghostwriter.main_claude_edit()
-        assert composed == ["ghostwriter-claude"] and launched == []
+        wellspring.main_claude_edit()
+        assert composed == ["wellspring-claude"] and launched == []
     else:
         with pytest.raises(SystemExit) as exit_info:
-            ghostwriter.main_claude_edit()
+            wellspring.main_claude_edit()
         assert exit_info.value.code == 3
         assert composed == [] and launched == [expected]
 
@@ -1479,45 +1479,45 @@ def test_claude_entry_point_sends_only_prompts_to_ghostwriter(
         ("/tmp/pi-editor-abc123/prompt.md", "nvim", None),
         ("/repo/prompt.md", "code --wait", ["/bin/code", "--wait"]),
         ("/tmp/pi-editor-abc123/other.md", "nvim", ["/bin/nvim"]),
-        ("/repo/.git/COMMIT_EDITMSG", "ghostwriter-pi", ["/bin/nano"]),
+        ("/repo/.git/COMMIT_EDITMSG", "wellspring-pi", ["/bin/nano"]),
     ],
 )
 def test_pi_entry_point_protects_non_prompt_files_in_legacy_shells(
     monkeypatch: pytest.MonkeyPatch, file: str, editor: str, expected: list[str] | None
 ) -> None:
-    import ghostwriter
+    import wellspring
 
     monkeypatch.setenv("EDITOR", editor)
-    monkeypatch.setattr("sys.argv", ["ghostwriter-pi", file])
-    monkeypatch.setattr("ghostwriter.shutil.which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr("sys.argv", ["wellspring-pi", file])
+    monkeypatch.setattr("wellspring.shutil.which", lambda name: f"/bin/{name}")
     composed = []
     monkeypatch.setattr(
-        ghostwriter, "_run_editor_wrapper", lambda prog, caller: composed.append((prog, caller))
+        wellspring, "_run_editor_wrapper", lambda prog, caller: composed.append((prog, caller))
     )
 
     def fake_run(command: list[str], *, check: bool) -> SimpleNamespace:
         assert expected is not None and command == [*expected, file]
         return SimpleNamespace(returncode=4)
 
-    monkeypatch.setattr("ghostwriter.subprocess.run", fake_run)
+    monkeypatch.setattr("wellspring.subprocess.run", fake_run)
     if expected is None:
-        ghostwriter.main_pi_edit()
-        assert composed == [("ghostwriter-pi", "pi")]
+        wellspring.main_pi_edit()
+        assert composed == [("wellspring-pi", "pi")]
     else:
         with pytest.raises(SystemExit) as exit_info:
-            ghostwriter.main_pi_edit()
+            wellspring.main_pi_edit()
         assert exit_info.value.code == 4 and not composed
 
 
 def test_ensure_tty_stdio_rebinds_piped_stderr_to_stdout_tty(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from ghostwriter import _ensure_tty_stdio
+    from wellspring import _ensure_tty_stdio
 
     duped: list[tuple[int, int]] = []
-    monkeypatch.setattr("ghostwriter.os.name", "posix")
-    monkeypatch.setattr("ghostwriter.os.isatty", lambda fd: fd in {0, 1})
-    monkeypatch.setattr("ghostwriter.os.dup2", lambda src, dst: duped.append((src, dst)))
+    monkeypatch.setattr("wellspring.os.name", "posix")
+    monkeypatch.setattr("wellspring.os.isatty", lambda fd: fd in {0, 1})
+    monkeypatch.setattr("wellspring.os.dup2", lambda src, dst: duped.append((src, dst)))
 
     class FakeStream:
         def __init__(self, fd: int) -> None:
@@ -1526,9 +1526,9 @@ def test_ensure_tty_stdio_rebinds_piped_stderr_to_stdout_tty(
         def fileno(self) -> int:
             return self._fd
 
-    monkeypatch.setattr("ghostwriter.sys.__stdin__", FakeStream(0))
-    monkeypatch.setattr("ghostwriter.sys.__stdout__", FakeStream(1))
-    monkeypatch.setattr("ghostwriter.sys.__stderr__", FakeStream(2))
+    monkeypatch.setattr("wellspring.sys.__stdin__", FakeStream(0))
+    monkeypatch.setattr("wellspring.sys.__stdout__", FakeStream(1))
+    monkeypatch.setattr("wellspring.sys.__stderr__", FakeStream(2))
 
     _ensure_tty_stdio()
 
@@ -1541,15 +1541,15 @@ async def test_system_search_can_be_disabled_in_config(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[str] = []
-    monkeypatch.setattr("ghostwriter.app.SYSTEM_COMPLETION_DEBOUNCE", 0.01)
+    monkeypatch.setattr("wellspring.app.SYSTEM_COMPLETION_DEBOUNCE", 0.01)
     monkeypatch.setattr(
-        "ghostwriter.app.find_system_file_completions",
+        "wellspring.app.find_system_file_completions",
         lambda _root, query, **_kwargs: calls.append(query) or [],
     )
     config_store = ConfigStore(tmp_path / "config.json")
-    config = GhostwriterConfig.from_dict({"version": 1, "fileSearch": {"systemSearch": False}})
+    config = WellspringConfig.from_dict({"version": 1, "fileSearch": {"systemSearch": False}})
     config_store.save(config)
-    app = GhostwriterApp(config_store=config_store)
+    app = WellspringApp(config_store=config_store)
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -1573,13 +1573,13 @@ def test_app_import_defers_httpx_and_package_exports_app_lazily() -> None:
             sys.executable,
             "-c",
             (
-                "import sys, ghostwriter.config; "
+                "import sys, wellspring.config; "
                 "assert 'textual' not in sys.modules; "
-                "import ghostwriter.app; "
+                "import wellspring.app; "
                 "assert 'httpx' not in sys.modules; "
                 "assert 'PIL' not in sys.modules; "
-                "from ghostwriter import GhostwriterApp; "
-                "assert GhostwriterApp is ghostwriter.app.GhostwriterApp"
+                "from wellspring import WellspringApp; "
+                "assert WellspringApp is wellspring.app.WellspringApp"
             ),
         ],
         capture_output=True,

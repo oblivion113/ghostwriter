@@ -10,8 +10,8 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Checkbox, Input, Label, Select, Static, TextArea
 
-from ghostwriter.config import RewriteConfig
-from ghostwriter.themes import build_text_area_theme, get_palette
+from wellspring.config import RewriteConfig
+from wellspring.themes import build_text_area_theme, get_palette
 
 from .service import RewriteOptions
 

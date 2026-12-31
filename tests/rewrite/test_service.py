@@ -6,9 +6,9 @@ import re
 import httpx
 import pytest
 
-from ghostwriter.config import DEFAULT_REWRITE_SYSTEM_PROMPT, RewriteApiConfig
-from ghostwriter.model import Attachment, Draft
-from ghostwriter.rewrite import (
+from wellspring.config import DEFAULT_REWRITE_SYSTEM_PROMPT, RewriteApiConfig
+from wellspring.model import Attachment, Draft
+from wellspring.rewrite import (
     ChatSession,
     PlaceholderIntegrityError,
     RewriteOptions,
@@ -23,7 +23,7 @@ class FakeClient:
 
     async def prompt(self, message: str) -> str:
         self.prompts.append(message)
-        placeholder = re.search(r"__GW_[A-F0-9]+_ATTACHMENT_0000__", message)
+        placeholder = re.search(r"__WS_[A-F0-9]+_ATTACHMENT_0000__", message)
         assert placeholder is not None
         return f"Polished text with {placeholder.group(0)} in context."
 
@@ -116,7 +116,7 @@ async def test_placeholder_repair_uses_api_history_without_local_paths(repair_su
         content = "Missing placeholder"
         if len(payloads) == 2 and repair_succeeds:
             original = payload["messages"][1]["content"]
-            token = re.search(r"__GW_[A-F0-9]+_ATTACHMENT_0000__", original)
+            token = re.search(r"__WS_[A-F0-9]+_ATTACHMENT_0000__", original)
             assert token is not None
             content = f"Repaired {token.group()}"
         return httpx.Response(200, json={"choices": [{

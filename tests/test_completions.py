@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from ghostwriter.completions import (
+from wellspring.completions import (
     CompletionContext,
     SlashCompletion,
     filter_named_completions,

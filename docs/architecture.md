@@ -14,7 +14,7 @@ Composition, rewriting, and delivery are separate. Every coding CLI (Claude Code
 | --- | --- |
 | `app.py` | UI orchestration, background workers, attachment preview, responsive layout |
 | `themes.py` | Signature palettes (`obsidian-ink`, `sumi-jade`, `velvet-plum`, `parchment`), Textual themes, `TextAreaTheme` builder |
-| `ghostwriter.tcss` | Theme-driven layout and 3-tier button hierarchy (primary CTA, tonal tool, ghost/danger) |
+| `wellspring.tcss` | Theme-driven layout and 3-tier button hierarchy (primary CTA, tonal tool, ghost/danger) |
 | `settings_screens.py` | Centered settings menus and a scrollable keymap generated from active bindings |
 | `model.py`, `storage.py` | Draft/attachment state, `@path` serialization, reference counting, atomic persistence |
 | `clipboard.py` | Native OS clipboard integration (`pbcopy`, `wl-copy`, `xclip`, `xsel`, `clip`) |
@@ -34,7 +34,7 @@ Rewrite providers are independent of the calling CLI. Compatible APIs use the sa
 
 ## State and execution
 
-- Draft and config writes use atomic rename and user-only permissions. Config lives under `user_config_path("ghostwriter")`; standalone drafts live under `user_state_path("ghostwriter")`.
+- Draft and config writes use atomic rename and user-only permissions. Config lives under `user_config_path("wellspring")`; standalone drafts live under `user_state_path("wellspring")`.
 - In `$EDITOR` mode, drafts come from and return to the temporary file supplied by the calling CLI; the standalone draft store is not overwritten.
 - Rewrite history is memory-only and scoped to one workflow. Only complete API turns are retained. Registered attachment markers are protected before transmission.
 - File-picker and system-index work run in threads; HTTP I/O uses async workers. System search is debounced and bounded.

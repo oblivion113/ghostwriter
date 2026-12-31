@@ -6,11 +6,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from ghostwriter.config import (
+from wellspring.config import (
     DEFAULT_REWRITE_PROMPT,
     ConfigStore,
-    GhostwriterConfig,
     RewriteApiConfig,
+    WellspringConfig,
     open_config_file,
 )
 
@@ -32,7 +32,7 @@ def test_config_store_creates_editable_defaults(tmp_path: Path) -> None:
     assert "fileSearch" in path.read_text(encoding="utf-8")
     assert config.rewrite.api.base_url == "https://api.deepseek.com"
     assert config.rewrite.api.model == "deepseek-flash"
-    assert config.rewrite.api.api_key_env == "GHOSTWRITER_API_KEY"
+    assert config.rewrite.api.api_key_env == "WELLSPRING_API_KEY"
     assert config.rewrite.system_prompt
     assert config.rewrite.instructions == ""
     assert "agents" not in json.loads(path.read_text(encoding="utf-8"))["rewrite"]
@@ -104,7 +104,7 @@ def test_config_loads_api_languages_and_custom_prompt(tmp_path: Path) -> None:
 
 
 def test_legacy_pi_settings_are_replaced_with_direct_api_defaults() -> None:
-    config = GhostwriterConfig.from_dict(
+    config = WellspringConfig.from_dict(
         {
             "version": 1,
             "rewrite": {
@@ -128,34 +128,34 @@ def test_legacy_pi_settings_are_replaced_with_direct_api_defaults() -> None:
 
 def test_config_rejects_invalid_prompt_template_directory() -> None:
     with pytest.raises(TypeError, match="promptTemplates.directory"):
-        GhostwriterConfig.from_dict(
+        WellspringConfig.from_dict(
             {"version": 1, "promptTemplates": {"directory": ""}}
         )
 
 
 def test_config_rejects_unknown_theme() -> None:
     with pytest.raises(ValueError, match="ui.theme"):
-        GhostwriterConfig.from_dict({"version": 1, "ui": {"theme": "unknown"}})
+        WellspringConfig.from_dict({"version": 1, "ui": {"theme": "unknown"}})
 
 
 def test_config_migrates_legacy_theme_names() -> None:
     assert (
-        GhostwriterConfig.from_dict({"version": 1, "ui": {"theme": "textual-dark"}}).ui.theme
+        WellspringConfig.from_dict({"version": 1, "ui": {"theme": "textual-dark"}}).ui.theme
         == "obsidian-ink"
     )
     assert (
-        GhostwriterConfig.from_dict({"version": 1, "ui": {"theme": "nord"}}).ui.theme
+        WellspringConfig.from_dict({"version": 1, "ui": {"theme": "nord"}}).ui.theme
         == "sumi-jade"
     )
     assert (
-        GhostwriterConfig.from_dict({"version": 1, "ui": {"theme": "rose-pine-moon"}}).ui.theme
+        WellspringConfig.from_dict({"version": 1, "ui": {"theme": "rose-pine-moon"}}).ui.theme
         == "velvet-plum"
     )
 
 
 def test_config_rejects_unknown_attachment_path_display() -> None:
     with pytest.raises(ValueError, match="fileSearch.pathDisplay"):
-        GhostwriterConfig.from_dict(
+        WellspringConfig.from_dict(
             {"version": 1, "fileSearch": {"pathDisplay": "relative"}}
         )
 
@@ -180,9 +180,9 @@ def test_open_config_uses_detached_desktop_opener(
     opener = tmp_path / "xdg-open"
     opener.touch()
     popen = Mock()
-    monkeypatch.setattr("ghostwriter.config.sys.platform", "linux")
-    monkeypatch.setattr("ghostwriter.config.shutil.which", lambda _name: str(opener))
-    monkeypatch.setattr("ghostwriter.config.subprocess.Popen", popen)
+    monkeypatch.setattr("wellspring.config.sys.platform", "linux")
+    monkeypatch.setattr("wellspring.config.shutil.which", lambda _name: str(opener))
+    monkeypatch.setattr("wellspring.config.subprocess.Popen", popen)
 
     open_config_file(path)
 
@@ -241,13 +241,16 @@ def test_api_config_rejects_invalid_values(api: dict) -> None:
         RewriteApiConfig.from_dict(api)
 
 
-def test_legacy_environment_variable_is_migrated_without_reading_it(tmp_path: Path) -> None:
+@pytest.mark.parametrize("legacy_env", ["DEEPSEEK_API_KEY", "GHOSTWRITER_API_KEY"])
+def test_legacy_environment_variable_is_migrated_without_reading_it(
+    tmp_path: Path, legacy_env: str
+) -> None:
     path = tmp_path / "config.json"
-    path.write_text(json.dumps({"rewrite": {"api": {"apiKeyEnv": "DEEPSEEK_API_KEY"}}}))
+    path.write_text(json.dumps({"rewrite": {"api": {"apiKeyEnv": legacy_env}}}))
     config = ConfigStore(path).load()
-    assert config.rewrite.api.api_key_env == "GHOSTWRITER_API_KEY"
+    assert config.rewrite.api.api_key_env == "WELLSPRING_API_KEY"
     assert config.rewrite.api.api_key == ""
-    assert "DEEPSEEK_API_KEY" not in path.read_text()
+    assert legacy_env not in path.read_text()
 
 
 def test_api_config_round_trip_and_secret_repr() -> None:
@@ -295,7 +298,7 @@ def test_file_search_scope_and_priority_settings_round_trip(tmp_path: Path) -> N
     assert search.indexer == "rg"
     assert search.system_search is False
     assert search.system_search_roots == (Path.home() / "Documents",)
-    assert GhostwriterConfig.from_dict(config.to_dict()).file_search == search
+    assert WellspringConfig.from_dict(config.to_dict()).file_search == search
 
 
 @pytest.mark.parametrize(
@@ -313,4 +316,4 @@ def test_file_search_scope_and_priority_settings_round_trip(tmp_path: Path) -> N
 )
 def test_file_search_rejects_invalid_scope_options(bad_search: dict) -> None:
     with pytest.raises((TypeError, ValueError)):
-        GhostwriterConfig.from_dict({"version": 1, "fileSearch": bad_search})
+        WellspringConfig.from_dict({"version": 1, "fileSearch": bad_search})

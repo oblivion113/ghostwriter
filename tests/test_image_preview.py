@@ -11,13 +11,13 @@ import pytest
 from PIL import Image
 from textual.geometry import Region, Size
 
-from ghostwriter import image_preview
-from ghostwriter.app import GhostwriterApp
+from wellspring import image_preview
+from wellspring.app import WellspringApp
 
 
 def test_terminal_detection(monkeypatch: pytest.MonkeyPatch) -> None:
     app = SimpleNamespace(is_headless=False, is_inline=False)
-    for key in ("TMUX", "KITTY_WINDOW_ID", "GHOSTTY_RESOURCES_DIR", "GHOSTWRITER_IMAGE_PROTOCOL"):
+    for key in ("TMUX", "KITTY_WINDOW_ID", "GHOSTTY_RESOURCES_DIR", "WELLSPRING_IMAGE_PROTOCOL"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("TERM", "xterm-256color")
     monkeypatch.setenv("TERM_PROGRAM", "unknown")
@@ -25,9 +25,9 @@ def test_terminal_detection(monkeypatch: pytest.MonkeyPatch) -> None:
     for program in ("rex", "Ghostty", "kitty"):
         monkeypatch.setenv("TERM_PROGRAM", program)
         assert image_preview.supports_kitty(app)
-    monkeypatch.setenv("GHOSTWRITER_IMAGE_PROTOCOL", "none")
+    monkeypatch.setenv("WELLSPRING_IMAGE_PROTOCOL", "none")
     assert not image_preview.supports_kitty(app)
-    monkeypatch.setenv("GHOSTWRITER_IMAGE_PROTOCOL", "kitty")
+    monkeypatch.setenv("WELLSPRING_IMAGE_PROTOCOL", "kitty")
     monkeypatch.setenv("TMUX", "session")
     assert not image_preview.supports_kitty(app)
 
@@ -67,7 +67,7 @@ async def test_preview_reuses_pixels_and_frees_only_its_own_image(
     Image.new("RGB", (120, 80)).save(source)
     text = tmp_path / "notes.txt"
     text.write_text("hello")
-    app = GhostwriterApp()
+    app = WellspringApp()
     writes: list[str] = []
     monkeypatch.setattr(image_preview, "supports_kitty", lambda app: True)
     async with app.run_test(size=(140, 40)) as pilot:
@@ -131,7 +131,7 @@ async def test_stale_decode_is_discarded_and_bad_image_falls_back(
 
     monkeypatch.setattr(image_preview, "_thumbnail", slow_decode)
     monkeypatch.setattr(image_preview, "supports_kitty", lambda app: True)
-    app = GhostwriterApp()
+    app = WellspringApp()
     writes: list[str] = []
     async with app.run_test(size=(140, 40)) as pilot:
         monkeypatch.setattr(app._driver, "write", writes.append)

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from ghostwriter.model import Attachment
-from ghostwriter.rewrite import AttachmentProtector, PlaceholderIntegrityError
+from wellspring.model import Attachment
+from wellspring.rewrite import AttachmentProtector, PlaceholderIntegrityError
 
 
 def attachment() -> Attachment:
@@ -21,7 +21,7 @@ def test_attachment_contents_and_filename_are_not_sent() -> None:
 
     protected = protector.protect(original)
 
-    assert protected == "Read __GW_TESTNONCE_ATTACHMENT_0000__ before answering."
+    assert protected == "Read __WS_TESTNONCE_ATTACHMENT_0000__ before answering."
     assert "secret plan.md" not in protected
     assert protector.restore(protected) == original
 
@@ -30,7 +30,7 @@ def test_restore_rejects_missing_or_duplicated_placeholders() -> None:
     item = attachment()
     original = f"Read {item.editor_token}."
     protector = AttachmentProtector(original, [item], nonce="TESTNONCE")
-    placeholder = "__GW_TESTNONCE_ATTACHMENT_0000__"
+    placeholder = "__WS_TESTNONCE_ATTACHMENT_0000__"
 
     with pytest.raises(PlaceholderIntegrityError, match="changed protected"):
         protector.restore("Read nothing.")

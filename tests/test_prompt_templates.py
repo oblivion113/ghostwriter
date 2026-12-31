@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from ghostwriter.prompt_templates import (
+from wellspring.prompt_templates import (
     PromptTemplate,
     expand_prompt_references,
     load_prompt_templates,

@@ -14,7 +14,7 @@ from textual.containers import HorizontalScroll, VerticalScroll
 from textual.widgets import Button, Input, Label, OptionList, Static, TextArea
 from textual.widgets.option_list import Option
 
-from .config import GhostwriterConfig
+from .config import WellspringConfig
 from .prompt_templates import PromptTemplate
 from .settings_screens import SettingsPopup
 from .skills import Skill
@@ -237,7 +237,7 @@ class FolderSettingsScreen(SettingsPopup[None]):
     ]
 
     def __init__(
-        self, config: GhostwriterConfig, save: Callable[[dict[str, object]], None]
+        self, config: WellspringConfig, save: Callable[[dict[str, object]], None]
     ) -> None:
         super().__init__("Customize folders")
         self.config = config

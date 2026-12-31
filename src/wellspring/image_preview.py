@@ -17,7 +17,7 @@ def supports_kitty(app: App) -> bool:
     term = os.getenv("TERM", "").lower()
     if app.is_headless or app.is_inline or os.getenv("TMUX") or term.startswith(("tmux", "screen")):
         return False
-    override = os.getenv("GHOSTWRITER_IMAGE_PROTOCOL")
+    override = os.getenv("WELLSPRING_IMAGE_PROTOCOL")
     if override:
         return override.lower() == "kitty"
     return (

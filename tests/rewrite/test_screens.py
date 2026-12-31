@@ -4,17 +4,17 @@ from pathlib import Path
 
 import pytest
 
-from ghostwriter.app import GhostwriterApp
-from ghostwriter.config import RewriteApiConfig, RewriteConfig
-from ghostwriter.model import Draft
-from ghostwriter.rewrite.screens import RewriteConfigScreen
-from ghostwriter.rewrite.service import RewriteOptions
-from ghostwriter.storage import DraftStore
+from wellspring.app import WellspringApp
+from wellspring.config import RewriteApiConfig, RewriteConfig
+from wellspring.model import Draft
+from wellspring.rewrite.screens import RewriteConfigScreen
+from wellspring.rewrite.service import RewriteOptions
+from wellspring.storage import DraftStore
 
 
 @pytest.mark.asyncio
 async def test_rewrite_config_keeps_compact_run_control_visible(tmp_path: Path) -> None:
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="Rewrite me")
     app.store = DraftStore(tmp_path / "draft.json")
 
@@ -38,7 +38,7 @@ async def test_rewrite_config_keeps_compact_run_control_visible(tmp_path: Path) 
 
 @pytest.mark.asyncio
 async def test_rewrite_config_selects_language_and_uses_configured_api(tmp_path: Path) -> None:
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="Rewrite me")
     app.store = DraftStore(tmp_path / "draft.json")
     config = RewriteConfig(
@@ -65,7 +65,7 @@ async def test_rewrite_config_selects_language_and_uses_configured_api(tmp_path:
 
 @pytest.mark.asyncio
 async def test_rewrite_config_leaves_settings_in_main_window(tmp_path: Path) -> None:
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="Rewrite me")
     app.store = DraftStore(tmp_path / "draft.json")
 

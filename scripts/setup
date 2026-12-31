@@ -8,14 +8,14 @@ usage() {
   cat <<'EOF'
 Usage: ./scripts/setup [options]
 
-Install missing Ghostwriter commands (ghostwriter, ghostwriter-pi, ghostwriter-agy, ghostwriter-claude, ghostwriter-edit)
+Install missing Wellspring commands (wellspring, wellspring-pi, wellspring-agy, wellspring-claude, wellspring-edit)
 and optionally configure detected coding-tool integrations (Pi, Antigravity CLI, Claude Code) for
 Ctrl+G external editor mode. Nothing is modified for external tools unless you opt in.
 
 Options:
   --list                Detect installed harnesses and print their status without changing anything
   --with <id>           Configure a specific harness non-interactively (repeatable: pi, antigravity, claude)
-  --skip-integrations   Install Ghostwriter CLI only; skip harness integration prompts
+  --skip-integrations   Install Wellspring CLI only; skip harness integration prompts
   -h, --help            Show this help message
 EOF
 }
@@ -62,29 +62,29 @@ fi
 ensure_cli() {
   local tool_bin cmd needs_path=0
   tool_bin="$(uv tool dir --bin)"
-  for cmd in ghostwriter ghostwriter-pi ghostwriter-agy ghostwriter-claude ghostwriter-edit; do
+  for cmd in wellspring wellspring-pi wellspring-agy wellspring-claude wellspring-edit; do
     if command -v "$cmd" >/dev/null 2>&1; then
       continue
     elif [[ -x "$tool_bin/$cmd" ]]; then
       needs_path=1
     else
-      printf 'Installing Ghostwriter CLI commands...\n'
+      printf 'Installing Wellspring CLI commands...\n'
       uv tool install --editable "$root"
       return
     fi
   done
-  printf 'Ghostwriter CLI commands already installed; skipping installation.\n'
+  printf 'Wellspring CLI commands already installed; skipping installation.\n'
   if [[ "$needs_path" -eq 1 ]]; then
-    printf 'Add %s to PATH before using Ghostwriter (see uv tool update-shell).\n' "$tool_bin" >&2
+    printf 'Add %s to PATH before using Wellspring (see uv tool update-shell).\n' "$tool_bin" >&2
   fi
 }
 
 if [[ "$list_only" -eq 0 ]]; then
   ensure_cli
   if [[ "$skip_integrations" -eq 1 ]]; then
-    printf '\nSetup complete. Start Ghostwriter with: ghostwriter\n'
+    printf '\nSetup complete. Start Wellspring with: wellspring\n'
     printf 'Configure tool integrations anytime with ./scripts/setup --with pi --with antigravity --with claude\n'
-    printf 'or inside Ghostwriter via Settings -> Configure integrations.\n'
+    printf 'or inside Wellspring via Settings -> Configure integrations.\n'
     exit 0
   fi
 fi
@@ -96,7 +96,7 @@ run_python() {
 }
 
 run_integrations() {
-  run_python -m ghostwriter.integrations "$@"
+  run_python -m wellspring.integrations "$@"
 }
 
 if [[ "$list_only" -eq 1 ]]; then
@@ -108,7 +108,7 @@ if [[ "${#selected_harnesses[@]}" -gt 0 ]]; then
   for harness_id in "${selected_harnesses[@]}"; do
     run_integrations configure "$harness_id"
   done
-  printf '\nSetup complete. Start Ghostwriter with: ghostwriter\n'
+  printf '\nSetup complete. Start Wellspring with: wellspring\n'
   exit 0
 fi
 
@@ -126,7 +126,7 @@ while IFS=$'\t' read -r harness_id harness_name detected configured summary; do
   [[ -n "$harness_id" ]] && mapfile_entries+=("$harness_id"$'\t'"$harness_name"$'\t'"$detected"$'\t'"$configured"$'\t'"$summary")
 done < <(
   run_python -c '
-from ghostwriter.integrations import detect_integrations
+from wellspring.integrations import detect_integrations
 for _, status in detect_integrations():
     print(f"{status.id}\t{status.name}\t{int(status.detected)}\t{int(status.configured)}\t{status.summary}")
 '
@@ -156,8 +156,8 @@ for entry in "${mapfile_entries[@]}"; do
 done
 
 if [[ "$found_any" -eq 0 ]]; then
-  printf '\nNo supported coding harnesses were detected on PATH. You can still use Ghostwriter standalone with Copy (F5).\n'
+  printf '\nNo supported coding harnesses were detected on PATH. You can still use Wellspring standalone with Copy (F5).\n'
 fi
 
-printf '\nSetup complete. Start Ghostwriter with: ghostwriter\n'
-printf 'You can also manage integrations anytime inside Ghostwriter via Settings -> Configure integrations.\n'
+printf '\nSetup complete. Start Wellspring with: wellspring\n'
+printf 'You can also manage integrations anytime inside Wellspring via Settings -> Configure integrations.\n'

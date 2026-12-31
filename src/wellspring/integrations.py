@@ -11,9 +11,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-_PI_EXTENSION = Path(__file__).with_name("ghostwriter-prompt.ts")
+_PI_EXTENSION = Path(__file__).with_name("wellspring-prompt.ts")
 _PI_LEGACY_WRAPPER = re.compile(
-    r"^# >>> ghostwriter pi >>>\n.*?^# <<< ghostwriter pi <<<$\n?", re.MULTILINE | re.DOTALL
+    r"^# >>> (?:ghostwriter|wellspring) pi >>>\n.*?^# <<< (?:ghostwriter|wellspring) pi <<<$\n?",
+    re.MULTILINE | re.DOTALL,
 )
 
 
@@ -146,7 +147,7 @@ def _read_json_settings(path: Path) -> dict[str, object]:
 class PiIntegration:
     id = "pi"
     name = "Pi (Ctrl+G)"
-    summary = "Open Ghostwriter on Ctrl+G only in Pi's main prompt, leaving other editors unchanged."
+    summary = "Open Wellspring on Ctrl+G only in Pi's main prompt, leaving other editors unchanged."
 
     def __init__(
         self,
@@ -231,31 +232,31 @@ class AntigravityIntegration:
     """Bind Antigravity CLI's Ctrl+G through "editor" in ~/.gemini/antigravity-cli/settings.json.
 
     Antigravity CLI uses that single editor setting for prompts as well as /open, /keybindings,
-    artifacts, and project setup scripts. ghostwriter-agy opens only Antigravity prompt buffers
-    (antigravity-prompt-* / jetski-prompt-*) in Ghostwriter and passes everything else to the
+    artifacts, and project setup scripts. wellspring-agy opens only Antigravity prompt buffers
+    (antigravity-prompt-* / jetski-prompt-*) in Wellspring and passes everything else to the
     regular editor ($EDITOR, otherwise vim/vi).
     """
 
     id = "antigravity"
     name = "Antigravity CLI (agy)"
     summary = (
-        'Set "editor": "ghostwriter-agy" in ~/.gemini/antigravity-cli/settings.json for Ctrl+G'
+        'Set "editor": "wellspring-agy" in ~/.gemini/antigravity-cli/settings.json for Ctrl+G'
     )
 
     def __init__(
         self,
         *,
         settings_path: Path | None = None,
-        editor_command: str = "ghostwriter-agy",
+        editor_command: str = "wellspring-agy",
     ) -> None:
         self.settings_path = (settings_path or _default_antigravity_settings_path()).expanduser()
         self.editor_command = editor_command
 
-    def _is_ghostwriter_editor(self, value: object) -> bool:
+    def _is_wellspring_editor(self, value: object) -> bool:
         if not isinstance(value, str):
             return False
         stripped = value.strip()
-        return stripped == self.editor_command or stripped.startswith("ghostwriter")
+        return stripped == self.editor_command or stripped.startswith("wellspring")
 
     def detect(self) -> HarnessStatus:
         agy_bin = shutil.which("agy")
@@ -268,7 +269,7 @@ class AntigravityIntegration:
         if detected:
             try:
                 settings = _read_json_settings(self.settings_path)
-                configured = self._is_ghostwriter_editor(settings.get("editor"))
+                configured = self._is_wellspring_editor(settings.get("editor"))
             except (OSError, TypeError, ValueError):
                 configured = False
         if not detected:
@@ -293,17 +294,17 @@ class AntigravityIntegration:
         _atomic_write_json(self.settings_path, settings)
         return (
             f'Set "editor": "{self.editor_command}" in {self.settings_path}. '
-            "Restart agy, then press Ctrl+G to compose in Ghostwriter."
+            "Restart agy, then press Ctrl+G to compose in Wellspring."
         )
 
     def unconfigure(self) -> str:
         if not self.settings_path.exists():
             return "Antigravity CLI settings file does not exist; nothing to change."
         settings = _read_json_settings(self.settings_path)
-        if self._is_ghostwriter_editor(settings.get("editor")):
+        if self._is_wellspring_editor(settings.get("editor")):
             settings.pop("editor", None)
             _atomic_write_json(self.settings_path, settings)
-            return f"Removed Ghostwriter editor setting from {self.settings_path}."
+            return f"Removed Wellspring editor setting from {self.settings_path}."
         return "Antigravity CLI editor setting is managed by another tool; left untouched."
 
 
@@ -311,7 +312,7 @@ class ClaudeCodeIntegration:
     """Bind Claude Code's Ctrl+G through the "env" block of its user settings.
 
     Claude Code applies this block to itself at startup and prefers VISUAL over EDITOR, so the
-    binding needs no shell wrapper. ghostwriter-claude passes files other than the prompt,
+    binding needs no shell wrapper. wellspring-claude passes files other than the prompt,
     such as plans and CLAUDE.md from /memory, on to the regular editor.
     """
 
@@ -322,7 +323,7 @@ class ClaudeCodeIntegration:
         self,
         *,
         settings_path: Path | None = None,
-        editor_command: str = "ghostwriter-claude",
+        editor_command: str = "wellspring-claude",
     ) -> None:
         self.settings_path = (settings_path or default_claude_dir() / "settings.json").expanduser()
         self.editor_command = editor_command
@@ -346,8 +347,8 @@ class ClaudeCodeIntegration:
         )
 
     @staticmethod
-    def _is_ghostwriter_editor(env: dict[str, object]) -> bool:
-        return str(env.get("VISUAL", "")).strip().startswith("ghostwriter")
+    def _is_wellspring_editor(env: dict[str, object]) -> bool:
+        return str(env.get("VISUAL", "")).strip().startswith("wellspring")
 
     def detect(self) -> HarnessStatus:
         claude_bin = shutil.which("claude")
@@ -357,7 +358,7 @@ class ClaudeCodeIntegration:
             has_dir = False
         detected = claude_bin is not None or has_dir
         try:
-            configured = detected and self._is_ghostwriter_editor(self._read()[1])
+            configured = detected and self._is_wellspring_editor(self._read()[1])
         except (OSError, TypeError, ValueError):
             configured = False
         if not detected:
@@ -381,18 +382,18 @@ class ClaudeCodeIntegration:
         self._write(settings)
         return (
             f'Set "env.VISUAL": "{self.editor_command}" in {self.settings_path}. '
-            "Restart claude, then press Ctrl+G to compose in Ghostwriter."
+            "Restart claude, then press Ctrl+G to compose in Wellspring."
         )
 
     def unconfigure(self) -> str:
         settings, env = self._read()
-        if not self._is_ghostwriter_editor(env):
-            return "Claude Code's VISUAL is not set to Ghostwriter; left untouched."
+        if not self._is_wellspring_editor(env):
+            return "Claude Code's VISUAL is not set to Wellspring; left untouched."
         del env["VISUAL"]
         if not env:
             del settings["env"]
         self._write(settings)
-        return f"Removed Ghostwriter editor setting from {self.settings_path}."
+        return f"Removed Wellspring editor setting from {self.settings_path}."
 
 
 def default_integrations() -> tuple[HarnessIntegration, ...]:
@@ -413,15 +414,15 @@ def detect_integrations(
 
 def run_cli(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="python -m ghostwriter.integrations",
-        description="Detect and optionally configure coding-tool integrations for Ghostwriter.",
+        prog="python -m wellspring.integrations",
+        description="Detect and optionally configure coding-tool integrations for Wellspring.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
     list_parser = sub.add_parser("list", help="List detected coding harnesses and status")
     list_parser.add_argument("--json", action="store_true", dest="as_json")
     cfg_parser = sub.add_parser("configure", help="Configure one harness integration")
     cfg_parser.add_argument("harness_id")
-    uncfg_parser = sub.add_parser("unconfigure", help="Remove Ghostwriter from one harness")
+    uncfg_parser = sub.add_parser("unconfigure", help="Remove Wellspring from one harness")
     uncfg_parser.add_argument("harness_id")
 
     args = parser.parse_args(argv)

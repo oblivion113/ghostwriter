@@ -8,13 +8,13 @@ import pytest
 from textual.widgets import TextArea
 from textual.widgets.text_area import Selection
 
-from ghostwriter.app import GhostwriterApp
-from ghostwriter.config import ConfigStore
-from ghostwriter.file_screens import FileTreeScreen, FolderInput
-from ghostwriter.model import Draft
-from ghostwriter.prompt_screens import FolderSettingsScreen, PromptTemplateScreen
-from ghostwriter.rewrite import ChatSession
-from ghostwriter.rewrite.screens import ReviewDecision, RewriteReviewScreen
+from wellspring.app import WellspringApp
+from wellspring.config import ConfigStore
+from wellspring.file_screens import FileTreeScreen, FolderInput
+from wellspring.model import Draft
+from wellspring.prompt_screens import FolderSettingsScreen, PromptTemplateScreen
+from wellspring.rewrite import ChatSession
+from wellspring.rewrite.screens import ReviewDecision, RewriteReviewScreen
 
 
 def test_settings_migrate_and_preserve_other_keys(tmp_path: Path) -> None:
@@ -46,7 +46,7 @@ async def test_tree_batch_and_folder_search_are_independent_of_project_root(tmp_
         (folder / name).write_bytes(b"\x89PNG\r\n\x1a\n")
     (folder / "match.txt").touch()
     monkeypatch.chdir(project)
-    app = GhostwriterApp()
+    app = WellspringApp()
     async with app.run_test(size=(120, 40)) as pilot:
         field = app.query_one(FolderInput)
         assert field.value == str(project)
@@ -87,7 +87,7 @@ async def test_tree_navigation_select_folder_and_replace(tmp_path, monkeypatch):
     (root / "old.md").touch()
     (folder / "new.md").touch()
     monkeypatch.chdir(root)
-    app = GhostwriterApp(initial_paths=[root / "old.md"])
+    app = WellspringApp(initial_paths=[root / "old.md"])
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.press("ctrl+o")
         await pilot.pause()
@@ -138,7 +138,7 @@ async def test_library_settings_project_global_and_hover(tmp_path, monkeypatch):
     prompts.mkdir()
     (prompts / "one.md").write_text("---\nname: one\n---\nBody")
     monkeypatch.chdir(project)
-    app = GhostwriterApp()
+    app = WellspringApp()
     async with app.run_test(size=(130, 46)) as pilot:
         await pilot.press("f2", "c", "u", "s", "enter")
         assert isinstance(app.screen, FolderSettingsScreen)
@@ -175,7 +175,7 @@ async def test_library_crosses_sections_and_click_only_selects(tmp_path, monkeyp
         skill_file.parent.mkdir(parents=True)
         skill_file.write_text(f"---\nname: {name}\ndescription: Desc {name}\n---\nBody")
     monkeypatch.chdir(tmp_path)
-    app = GhostwriterApp()
+    app = WellspringApp()
     prompts = app.config.prompt_templates.directory
     (prompts / "one.md").write_text("---\nname: one\n---\nPrompt")
     app.draft = Draft(text="Keep this")
@@ -224,10 +224,10 @@ async def test_library_crosses_sections_and_click_only_selects(tmp_path, monkeyp
 @pytest.mark.asyncio
 async def test_selection_copy_rewrite_delete(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("GHOSTWRITER_API_KEY", "test")
+    monkeypatch.setenv("WELLSPRING_API_KEY", "test")
     copied = []
     monkeypatch.setattr(
-        "ghostwriter.app.copy_to_system_clipboard", lambda text: not copied.append(text)
+        "wellspring.app.copy_to_system_clipboard", lambda text: not copied.append(text)
     )
     requests = []
 
@@ -238,10 +238,10 @@ async def test_selection_copy_rewrite_delete(tmp_path, monkeypatch):
         )
 
     monkeypatch.setattr(
-        "ghostwriter.rewrite.service.ChatSession",
+        "wellspring.rewrite.service.ChatSession",
         lambda config, prompt: ChatSession(config, prompt, transport=httpx.MockTransport(reply)),
     )
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="private\n\nline one\nline two\n\nprivate end")
     async with app.run_test(size=(120, 40)) as pilot:
         editor = app.query_one("#prompt-editor", TextArea)
@@ -278,7 +278,7 @@ async def test_folder_override_persists_across_refresh_and_resets_cleanly(tmp_pa
     for directory in (project, manual):
         directory.mkdir()
     monkeypatch.chdir(project)
-    app = GhostwriterApp()
+    app = WellspringApp()
     async with app.run_test(size=(120, 40)) as pilot:
         assert app._search_root() == project
         app._set_folder(manual)
@@ -295,7 +295,7 @@ async def test_rewrite_rejects_partial_marker_and_stale_result(tmp_path, monkeyp
     monkeypatch.chdir(tmp_path)
     source = tmp_path / "private.md"
     source.touch()
-    app = GhostwriterApp(initial_paths=[source])
+    app = WellspringApp(initial_paths=[source])
     app.draft = Draft(text="original")
     requests = []
 
@@ -307,8 +307,8 @@ async def test_rewrite_rejects_partial_marker_and_stale_result(tmp_path, monkeyp
         editor.insert(" changed", (0, len(editor.text)))
         return ReviewDecision("accept", "replacement")
 
-    monkeypatch.setenv("GHOSTWRITER_API_KEY", "test")
-    monkeypatch.setattr("ghostwriter.app.RewriteSession.transform", transform)
+    monkeypatch.setenv("WELLSPRING_API_KEY", "test")
+    monkeypatch.setattr("wellspring.app.RewriteSession.transform", transform)
     monkeypatch.setattr(app, "push_screen_wait", choose)
     async with app.run_test(size=(120, 40)) as pilot:
         editor = app.query_one("#prompt-editor")
@@ -327,9 +327,9 @@ async def test_rewrite_rejects_partial_marker_and_stale_result(tmp_path, monkeyp
 async def test_mouse_selection_exposes_actions_without_selecting_all(monkeypatch):
     copied = []
     monkeypatch.setattr(
-        "ghostwriter.app.copy_to_system_clipboard", lambda text: not copied.append(text)
+        "wellspring.app.copy_to_system_clipboard", lambda text: not copied.append(text)
     )
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="abc def ghi")
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()

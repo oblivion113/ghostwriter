@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from ghostwriter.model import Attachment, Draft
-from ghostwriter.storage import DraftStore, clear_legacy_image_cache
+from wellspring.model import Attachment, Draft
+from wellspring.storage import DraftStore, clear_legacy_image_cache
 
 
 def test_draft_store_round_trip(tmp_path: Path) -> None:

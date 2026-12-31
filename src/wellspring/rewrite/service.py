@@ -4,13 +4,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from ghostwriter.config import (
+from wellspring.config import (
     DEFAULT_REWRITE_PROMPT,
     DEFAULT_REWRITE_SYSTEM_PROMPT,
     RewriteApiConfig,
     validate_prompt_template,
 )
-from ghostwriter.model import Draft
+from wellspring.model import Draft
 
 from .api import ChatSession, RewriteClient
 from .placeholders import AttachmentProtector, PlaceholderIntegrityError
@@ -129,7 +129,7 @@ CURRENT CANDIDATE END"""
             repair = await self._send_prompt(
                 "Your previous answer corrupted one or more immutable attachment placeholders. "
                 "Reissue the complete transformed draft, using the original source and previous answer "
-                "in this conversation. Every __GW_*_ATTACHMENT_####__ token from the original source "
+                "in this conversation. Every __WS_*_ATTACHMENT_####__ token from the original source "
                 "must appear byte-for-byte exactly once. Return only the corrected draft.",
                 on_delta=on_delta,
             )

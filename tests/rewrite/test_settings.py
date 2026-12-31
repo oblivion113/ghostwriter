@@ -5,9 +5,9 @@ from dataclasses import replace
 import pytest
 from textual.widgets import Input
 
-from ghostwriter.app import GhostwriterApp
-from ghostwriter.rewrite.settings import ApiSettingsScreen
-from ghostwriter.settings_screens import SettingsMenu
+from wellspring.app import WellspringApp
+from wellspring.rewrite.settings import ApiSettingsScreen
+from wellspring.settings_screens import SettingsMenu
 
 
 async def open_api_settings(pilot) -> None:
@@ -17,7 +17,7 @@ async def open_api_settings(pilot) -> None:
 
 @pytest.mark.asyncio
 async def test_api_settings_save_masked_key_and_preserve_other_edits() -> None:
-    app = GhostwriterApp()
+    app = WellspringApp()
     async with app.run_test(size=(80, 28)) as pilot:
         await open_api_settings(pilot)
         screen = app.screen
@@ -48,8 +48,8 @@ async def test_api_settings_save_masked_key_and_preserve_other_edits() -> None:
 async def test_api_settings_can_clear_key_and_use_namespaced_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("GHOSTWRITER_API_KEY", "environment-secret")
-    app = GhostwriterApp()
+    monkeypatch.setenv("WELLSPRING_API_KEY", "environment-secret")
+    app = WellspringApp()
     app._save_api_settings(replace(app.config.rewrite.api, api_key="saved-key"))
     async with app.run_test(size=(80, 28)) as pilot:
         await open_api_settings(pilot)
@@ -58,13 +58,13 @@ async def test_api_settings_can_clear_key_and_use_namespaced_environment(
         await pilot.pause()
         saved = app.config_store.reload()
         assert saved.rewrite.api.api_key == ""
-        assert saved.rewrite.api.api_key_env == "GHOSTWRITER_API_KEY"
+        assert saved.rewrite.api.api_key_env == "WELLSPRING_API_KEY"
         assert "environment-secret" not in app.config_store.path.read_text()
 
 
 @pytest.mark.asyncio
 async def test_invalid_api_settings_stay_open_and_cancel_preserves_config() -> None:
-    app = GhostwriterApp()
+    app = WellspringApp()
     original = app.config_store.path.read_text()
     async with app.run_test(size=(80, 28)) as pilot:
         await open_api_settings(pilot)
@@ -81,7 +81,7 @@ async def test_invalid_api_settings_stay_open_and_cancel_preserves_config() -> N
 
 @pytest.mark.asyncio
 async def test_save_failure_keeps_api_form_and_key_for_retry(monkeypatch: pytest.MonkeyPatch) -> None:
-    app = GhostwriterApp()
+    app = WellspringApp()
 
     def fail_save(config) -> None:
         raise PermissionError("Read-only file")

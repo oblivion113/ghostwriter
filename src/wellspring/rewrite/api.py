@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Protocol
 from urllib.parse import urlsplit
 
-from ghostwriter.config import RewriteApiConfig
+from wellspring.config import RewriteApiConfig
 
 if TYPE_CHECKING:
     import httpx
@@ -77,7 +77,7 @@ class ChatSession:
         key = self.config.api_key or os.environ.get(self.config.api_key_env, "").strip()
         if not key:
             raise RewriteApiError(
-                f"Set {self.config.api_key_env or 'an API key'} before starting Ghostwriter, "
+                f"Set {self.config.api_key_env or 'an API key'} before starting Wellspring, "
                 "or open Settings (F2) → Configure rewrite API to enter a key."
             )
         return key

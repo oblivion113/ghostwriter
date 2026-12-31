@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sys
 
-from ghostwriter.system_search import read_null_delimited_process
+from wellspring.system_search import read_null_delimited_process
 
 
 def test_process_reader_preserves_null_delimited_paths_and_limit() -> None:

@@ -1,8 +1,10 @@
 # Changelog
 
-All notable changes to Ghostwriter will be documented here. The project follows semantic versioning once releases are tagged.
+All notable changes to Wellspring will be documented here. The project follows semantic versioning once releases are tagged.
 
 ## Unreleased
+
+- Renamed the project, package, and CLI commands from Ghostwriter (`ghostwriter*`) to Wellspring (`wellspring*`), moving configuration to `user_config_path("wellspring")` and environment variables to `WELLSPRING_API_KEY` / `WELLSPRING_IMAGE_PROTOCOL`.
 
 - Scoped Pi’s `Ctrl+G` integration to the main prompt. Run `./scripts/setup --with pi` and start Pi in a new terminal to replace the old shell wrapper with the prompt extension.
 - Scoped `ghostwriter-agy` to Antigravity CLI prompt buffers (`antigravity-prompt-*` / `jetski-prompt-*`) and forwarded all other files (artifacts, `/open`, `/keybindings`, project setup scripts) to `$EDITOR` (or `vim`/`vi`).

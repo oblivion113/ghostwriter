@@ -7,17 +7,17 @@ import httpx
 import pytest
 from textual.widgets import Button, TextArea
 
-from ghostwriter.app import GhostwriterApp
-from ghostwriter.model import Draft
-from ghostwriter.rewrite import ChatSession, RewriteOptions
-from ghostwriter.rewrite.screens import ReviewDecision, RewriteConfigScreen, RewriteReviewScreen
+from wellspring.app import WellspringApp
+from wellspring.model import Draft
+from wellspring.rewrite import ChatSession, RewriteOptions
+from wellspring.rewrite.screens import ReviewDecision, RewriteConfigScreen, RewriteReviewScreen
 
 
 @pytest.mark.asyncio
 async def test_review_revision_failure_retry_and_accept(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("GHOSTWRITER_API_KEY", "test-key")
+    monkeypatch.setenv("WELLSPRING_API_KEY", "test-key")
     requests: list[dict] = []
     clients: list[ChatSession] = []
 
@@ -35,8 +35,8 @@ async def test_review_revision_failure_retry_and_accept(
         clients.append(client)
         return client
 
-    monkeypatch.setattr("ghostwriter.rewrite.service.ChatSession", create_client)
-    app = GhostwriterApp()
+    monkeypatch.setattr("wellspring.rewrite.service.ChatSession", create_client)
+    app = WellspringApp()
     app.draft = Draft(text="Original draft")
     candidates: list[str] = []
     decisions = iter([
@@ -74,8 +74,8 @@ async def test_review_revision_failure_retry_and_accept(
 async def test_missing_key_leaves_original_draft_and_app_alive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("GHOSTWRITER_API_KEY", raising=False)
-    app = GhostwriterApp()
+    monkeypatch.delenv("WELLSPRING_API_KEY", raising=False)
+    app = WellspringApp()
     app.draft = Draft(text="Original draft")
 
     async def choose(screen):
@@ -96,7 +96,7 @@ async def test_missing_key_leaves_original_draft_and_app_alive(
 async def test_quick_rewrite_runs_directly_without_config_dialog(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("GHOSTWRITER_API_KEY", "test-key")
+    monkeypatch.setenv("WELLSPRING_API_KEY", "test-key")
     pushed_screens: list[type] = []
 
     def handle(_request: httpx.Request) -> httpx.Response:
@@ -106,12 +106,12 @@ async def test_quick_rewrite_runs_directly_without_config_dialog(
         )
 
     monkeypatch.setattr(
-        "ghostwriter.rewrite.service.ChatSession",
+        "wellspring.rewrite.service.ChatSession",
         lambda config, system_prompt: ChatSession(
             config, system_prompt, transport=httpx.MockTransport(handle)
         ),
     )
-    app = GhostwriterApp()
+    app = WellspringApp()
     app.draft = Draft(text="Draft text")
 
     async def choose(screen):

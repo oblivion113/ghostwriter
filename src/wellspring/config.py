@@ -26,7 +26,7 @@ from .model import PathDisplay
 from .themes import DEFAULT_THEME, LEGACY_THEME_MAP, UI_THEMES
 
 CONFIG_VERSION = 1
-DEFAULT_PROMPT_TEMPLATE_DIRECTORY = user_config_path("ghostwriter") / "prompts"
+DEFAULT_PROMPT_TEMPLATE_DIRECTORY = user_config_path("wellspring") / "prompts"
 DEFAULT_REWRITE_SYSTEM_PROMPT = """Transform the supplied draft into a prompt for another model.
 Return only the complete transformed text: no preface, explanation, or enclosing code fence.
 Both translation and tidying produce English unless another target language is explicitly selected.
@@ -41,13 +41,13 @@ reorder scattered points into coherent paragraphs or lists. Preserve every disti
 constraint, qualification, and relevant detail. Add headings only when they improve navigation,
 not for a short, single-topic draft. Perform only the transformations requested for this turn.
 
-Preserve every __GW_*_ATTACHMENT_####__ token byte-for-byte, exactly once, near its original
+Preserve every __WS_*_ATTACHMENT_####__ token byte-for-byte, exactly once, near its original
 semantic context. These are opaque attachment references, not text to translate or explain."""
 DEFAULT_REWRITE_PROMPT = """Transform the draft under these requirements:
 {instructions}
 - Return the entire transformed draft and nothing else.
 - Do not inspect, describe, or alter attachments.
-- Preserve every __GW_*_ATTACHMENT_####__ token byte-for-byte, exactly once, near the same semantic context.
+- Preserve every __WS_*_ATTACHMENT_####__ token byte-for-byte, exactly once, near the same semantic context.
 
 DRAFT START
 {text}
@@ -59,7 +59,7 @@ _ALLOWED_PROMPT_FIELDS = {"instructions", "source_language", "target_language", 
 class RewriteApiConfig:
     base_url: str = "https://api.deepseek.com"
     model: str = "deepseek-flash"
-    api_key_env: str = "GHOSTWRITER_API_KEY"
+    api_key_env: str = "WELLSPRING_API_KEY"
     api_key: str = field(default="", repr=False)
     timeout_seconds: float = 180.0
     max_output_tokens: int = 8192
@@ -80,7 +80,7 @@ class RewriteApiConfig:
             if not isinstance(value, str) or any(ord(char) < 32 for char in value):
                 raise ValueError(f"rewrite.api.{key} must be a string without control characters")
             strings[key] = value.strip()
-        if strings["apiKeyEnv"] == "DEEPSEEK_API_KEY":
+        if strings["apiKeyEnv"] in {"DEEPSEEK_API_KEY", "GHOSTWRITER_API_KEY"}:
             strings["apiKeyEnv"] = defaults.api_key_env
         try:
             url = urlsplit(strings["baseUrl"])
@@ -370,7 +370,7 @@ class UIConfig:
 
 
 @dataclass(frozen=True, slots=True)
-class GhostwriterConfig:
+class WellspringConfig:
     version: int = CONFIG_VERSION
     ui: UIConfig = field(default_factory=UIConfig)
     prompt_templates: PromptTemplateConfig = field(default_factory=PromptTemplateConfig)
@@ -379,12 +379,12 @@ class GhostwriterConfig:
     rewrite: RewriteConfig = field(default_factory=RewriteConfig)
 
     @classmethod
-    def from_dict(cls, data: object) -> GhostwriterConfig:
+    def from_dict(cls, data: object) -> WellspringConfig:
         if not isinstance(data, dict):
             raise TypeError("Config root must be an object")
         version = data.get("version", CONFIG_VERSION)
         if version != CONFIG_VERSION:
-            raise ValueError(f"Unsupported Ghostwriter config version: {version!r}")
+            raise ValueError(f"Unsupported Wellspring config version: {version!r}")
         directories = data.get("skillDirectories", [str(p) for p in default_skill_directories()])
         if not isinstance(directories, list) or not all(
             isinstance(p, str) and p.strip() and "\0" not in p for p in directories
@@ -453,23 +453,23 @@ def open_desktop_path(path: Path) -> None:
 
 
 def open_config_file(path: Path) -> None:
-    """Open the Ghostwriter config in its associated desktop editor."""
+    """Open the Wellspring config in its associated desktop editor."""
     open_desktop_path(path)
 
 
 class ConfigStore:
     def __init__(self, path: Path | None = None) -> None:
-        self.path = path or user_config_path("ghostwriter") / "settings.js"
+        self.path = path or user_config_path("wellspring") / "settings.js"
         self.recovered_path: Path | None = None
 
-    def reload(self) -> GhostwriterConfig:
+    def reload(self) -> WellspringConfig:
         """Read current settings without replacing an invalid file."""
         return self._validate(self._read())
 
     @staticmethod
-    def _validate(data: dict[str, Any]) -> GhostwriterConfig:
+    def _validate(data: dict[str, Any]) -> WellspringConfig:
         try:
-            return GhostwriterConfig.from_dict(data)
+            return WellspringConfig.from_dict(data)
         except RuntimeError as error:
             raise ValueError(f"Invalid settings path: {error}") from error
 
@@ -484,7 +484,7 @@ class ConfigStore:
             raise TypeError("Config root must be an object")
         return data
 
-    def update(self, changes: dict[str, Any]) -> GhostwriterConfig:
+    def update(self, changes: dict[str, Any]) -> WellspringConfig:
         """Merge only edited fields into the latest settings, including unknown keys."""
         data = self._read()
         for dotted_key, value in changes.items():
@@ -500,7 +500,7 @@ class ConfigStore:
             self._write(data)
         return config
 
-    def load(self) -> GhostwriterConfig:
+    def load(self) -> WellspringConfig:
         self.recovered_path = None
         default_prompts = self.path.parent / "prompts"
         legacy = self.path.with_name("config.json")
@@ -524,7 +524,8 @@ class ConfigStore:
             needs_api_config = (
                 "api" not in rewrite_data
                 or "systemPrompt" not in rewrite_data
-                or rewrite_data.get("api", {}).get("apiKeyEnv") == "DEEPSEEK_API_KEY"
+                or rewrite_data.get("api", {}).get("apiKeyEnv")
+                in {"DEEPSEEK_API_KEY", "GHOSTWRITER_API_KEY"}
             )
             if needs_api_config and any(
                 key in rewrite_data for key in ("agents", "keepRpcWarm", "defaultAgent")
@@ -546,7 +547,7 @@ class ConfigStore:
             if needs_prompt_config:
                 self._create_prompt_directory(default_prompts)
         except FileNotFoundError:
-            config = GhostwriterConfig(
+            config = WellspringConfig(
                 prompt_templates=PromptTemplateConfig(directory=default_prompts)
             )
             self.save(config)
@@ -555,7 +556,7 @@ class ConfigStore:
             broken = self.path.with_suffix(f".broken-{os.getpid()}{self.path.suffix}")
             self.path.replace(broken)
             self.recovered_path = broken
-            config = GhostwriterConfig(
+            config = WellspringConfig(
                 prompt_templates=PromptTemplateConfig(directory=default_prompts)
             )
             self.save(config)
@@ -566,7 +567,7 @@ class ConfigStore:
     def _create_prompt_directory(path: Path) -> None:
         path.mkdir(parents=True, exist_ok=True, mode=0o700)
 
-    def save(self, config: GhostwriterConfig) -> None:
+    def save(self, config: WellspringConfig) -> None:
         self._write(config.to_dict())
 
     def _write(self, data: dict[str, Any]) -> None:

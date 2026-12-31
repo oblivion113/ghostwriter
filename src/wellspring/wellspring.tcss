@@ -1,6 +1,6 @@
 Screen {
-    background: $gw-canvas;
-    color: $gw-ink;
+    background: $ws-canvas;
+    color: $ws-ink;
 }
 
 /* Main workspace layout */
@@ -31,7 +31,7 @@ Screen {
     width: 1fr;
     height: 1;
     text-align: right;
-    color: $gw-muted;
+    color: $ws-muted;
     text-wrap: nowrap;
     text-overflow: ellipsis;
     padding-left: 2;
@@ -55,7 +55,7 @@ Screen {
 
 #width-handle,
 #height-handle {
-    color: $gw-hairline;
+    color: $ws-hairline;
     pointer: pointer;
 }
 
@@ -85,7 +85,7 @@ Screen {
 }
 
 .section-title {
-    color: $gw-muted;
+    color: $ws-muted;
     text-style: bold;
     height: 1;
 }
@@ -99,9 +99,9 @@ Screen {
 #prompt-editor {
     height: 1fr;
     border: none;
-    border-left: heavy $gw-border;
-    background: $gw-surface;
-    color: $gw-ink;
+    border-left: heavy $ws-border;
+    background: $ws-surface;
+    color: $ws-ink;
     overflow-x: hidden;
     overflow-y: auto;
     padding: 1 2;
@@ -136,19 +136,19 @@ PromptTextArea .prompt-template {
     height: 8;
     margin-top: 1;
     border: round $primary;
-    background: $gw-panel;
-    color: $gw-ink;
+    background: $ws-panel;
+    color: $ws-ink;
     scrollbar-size-vertical: 1;
 }
 
 #prompt-completions > .option-list--option-highlighted {
-    background: $gw-table-cursor-bg;
-    color: $gw-ink;
+    background: $ws-table-cursor-bg;
+    color: $ws-ink;
     text-style: bold;
 }
 
 #prompt-completions > .option-list--option-hover {
-    background: $gw-panel-hover;
+    background: $ws-panel-hover;
 }
 
 .short #prompt-completions {
@@ -206,14 +206,14 @@ PromptTextArea .prompt-template {
     margin-right: 1;
     border: none;
     content-align: center middle;
-    background: $gw-btn-bg;
-    color: $gw-btn-fg;
+    background: $ws-btn-bg;
+    color: $ws-btn-fg;
     text-style: none;
 }
 
 .tool-button:hover,
 .tool-button:focus {
-    background: $gw-btn-hover-bg;
+    background: $ws-btn-hover-bg;
     color: $primary;
     text-style: bold;
 }
@@ -227,32 +227,32 @@ PromptTextArea .prompt-template {
     border: none;
     content-align: center middle;
     background: transparent;
-    color: $gw-muted;
+    color: $ws-muted;
     text-style: none;
 }
 
 .ghost-button:hover,
 .ghost-button:focus {
-    background: $gw-btn-bg;
-    color: $gw-ink;
+    background: $ws-btn-bg;
+    color: $ws-ink;
     text-style: bold;
 }
 
 .primary-action {
-    background: $gw-primary-bg;
-    color: $gw-primary-fg;
+    background: $ws-primary-bg;
+    color: $ws-primary-fg;
     text-style: bold;
 }
 
 .primary-action:hover,
 .primary-action:focus {
     background: $primary-lighten-1;
-    color: $gw-primary-fg;
+    color: $ws-primary-fg;
     text-style: bold;
 }
 
 .danger-action {
-    background: $gw-btn-bg;
+    background: $ws-btn-bg;
     color: $error;
     text-style: none;
 }
@@ -260,7 +260,7 @@ PromptTextArea .prompt-template {
 .danger-action:hover,
 .danger-action:focus {
     background: $error;
-    color: $gw-primary-fg;
+    color: $ws-primary-fg;
     text-style: bold;
 }
 
@@ -275,7 +275,7 @@ PromptTextArea .prompt-template {
 #files-panel {
     margin-top: 1;
     padding-top: 0;
-    border-top: solid $gw-hairline;
+    border-top: solid $ws-hairline;
     height: auto;
 }
 
@@ -290,14 +290,14 @@ PromptTextArea .prompt-template {
 #folder-path {
     width: 1fr;
     margin-right: 1;
-    background: $gw-surface;
-    color: $gw-ink;
+    background: $ws-surface;
+    color: $ws-ink;
     border: none;
 }
 
 #folder-path:focus {
-    background: $gw-panel-hover;
-    color: $gw-ink;
+    background: $ws-panel-hover;
+    color: $ws-ink;
 }
 
 .short #actions {
@@ -320,9 +320,9 @@ PromptTextArea .prompt-template {
     height: 9;
     margin-top: 0;
     border: none;
-    border-left: solid $gw-border;
-    background: $gw-surface;
-    color: $gw-ink;
+    border-left: solid $ws-border;
+    background: $ws-surface;
+    color: $ws-ink;
     overflow-x: hidden;
     scrollbar-size-vertical: 1;
     scrollbar-size-horizontal: 0;
@@ -334,19 +334,19 @@ PromptTextArea .prompt-template {
 }
 
 #attachments > .datatable--header {
-    background: $gw-panel;
-    color: $gw-muted;
+    background: $ws-panel;
+    color: $ws-muted;
     text-style: bold;
 }
 
 #attachments > .datatable--cursor {
-    background: $gw-table-cursor-bg;
-    color: $gw-ink;
+    background: $ws-table-cursor-bg;
+    color: $ws-ink;
     text-style: bold;
 }
 
 #attachments > .datatable--hover {
-    background: $gw-panel-hover;
+    background: $ws-panel-hover;
 }
 
 #attachment-actions {
@@ -367,7 +367,7 @@ PromptTextArea .prompt-template {
     width: 1fr;
     height: 1;
     text-align: right;
-    color: $gw-muted;
+    color: $ws-muted;
     text-wrap: nowrap;
     text-overflow: ellipsis;
     padding-left: 1;
@@ -379,19 +379,19 @@ PromptTextArea .prompt-template {
     min-height: 10;
     width: 1fr;
     border: none;
-    border-left: solid $gw-border;
-    background: $gw-surface;
+    border-left: solid $ws-border;
+    background: $ws-surface;
     scrollbar-size: 1 1;
 }
 
 #preview-message {
     content-align: center middle;
-    color: $gw-muted;
+    color: $ws-muted;
     padding: 1 2;
 }
 
 #text-preview {
-    color: $gw-ink;
+    color: $ws-ink;
     padding: 0 1;
 }
 
@@ -403,9 +403,9 @@ PromptTextArea .prompt-template {
 
 Input,
 Select > SelectCurrent {
-    background: $gw-surface;
-    color: $gw-ink;
-    border: round $gw-border;
+    background: $ws-surface;
+    color: $ws-ink;
+    border: round $ws-border;
 }
 
 Input:focus,
@@ -415,14 +415,14 @@ Select:focus > SelectCurrent {
 
 Input.-textual-compact {
     border: none;
-    border-left: solid $gw-border;
+    border-left: solid $ws-border;
     padding: 0 1;
 }
 
 Input.-textual-compact:focus {
     border: none;
     border-left: solid $primary;
-    background: $gw-panel-hover;
+    background: $ws-panel-hover;
 }
 
 #folder-path,
@@ -437,9 +437,9 @@ Input.-textual-compact:focus {
 #skill-paths {
     height: 1fr;
     border: none;
-    border-left: solid $gw-border;
-    background: $gw-surface;
-    color: $gw-ink;
+    border-left: solid $ws-border;
+    background: $ws-surface;
+    color: $ws-ink;
 }
 
 #file-tree:focus,
@@ -448,7 +448,7 @@ Input.-textual-compact:focus {
 }
 
 .tree-hint {
-    color: $gw-muted;
+    color: $ws-muted;
     height: auto;
     margin-top: 1;
 }
@@ -463,14 +463,14 @@ RewriteConfigScreen,
 RewriteReviewScreen,
 SettingsPopup {
     align: center middle;
-    background: $gw-scrim;
+    background: $ws-scrim;
 }
 
 .settings-dialog {
     width: 84%;
     max-width: 156;
     height: 82%;
-    background: $gw-panel;
+    background: $ws-panel;
     border: round $primary;
     padding: 1 2;
 }
@@ -489,11 +489,11 @@ SettingsPopup {
     max-height: 22;
 }
 
-SettingsPopup.ghostwriter-suspended {
+SettingsPopup.wellspring-suspended {
     background: transparent;
 }
 
-SettingsPopup.ghostwriter-suspended .settings-dialog {
+SettingsPopup.wellspring-suspended .settings-dialog {
     visibility: hidden;
 }
 
@@ -520,8 +520,8 @@ SettingsPopup.ghostwriter-suspended .settings-dialog {
 #keymap-scroll,
 .settings-body {
     height: 1fr;
-    background: $gw-surface;
-    color: $gw-ink;
+    background: $ws-surface;
+    color: $ws-ink;
     scrollbar-size-vertical: 1;
 }
 
@@ -530,12 +530,12 @@ SettingsPopup.ghostwriter-suspended .settings-dialog {
 }
 
 #settings-choices > .option-list--option-highlighted {
-    background: $gw-table-cursor-bg;
-    color: $gw-ink;
+    background: $ws-table-cursor-bg;
+    color: $ws-ink;
 }
 
 #settings-choices > .option-list--option-hover {
-    background: $gw-panel-hover;
+    background: $ws-panel-hover;
 }
 
 .settings-compact #settings-choices > .option-list--option {
@@ -552,7 +552,7 @@ SettingsPopup.ghostwriter-suspended .settings-dialog {
 #rewrite-review-dialog {
     width: 88;
     max-width: 92%;
-    background: $gw-panel;
+    background: $ws-panel;
     border: round $primary;
     padding: 1 2;
 }
@@ -564,7 +564,7 @@ SettingsPopup.ghostwriter-suspended .settings-dialog {
     height: 1fr;
     text-wrap: nowrap;
     text-overflow: ellipsis;
-    background: $gw-surface;
+    background: $ws-surface;
     scrollbar-size-vertical: 1;
 }
 
@@ -589,13 +589,13 @@ LibraryList > .option-list--option {
 
 LibraryList:focus > .option-list--option-highlighted,
 LibraryList > .option-list--option-highlighted {
-    color: $gw-ink;
-    background: $gw-table-cursor-bg;
+    color: $ws-ink;
+    background: $ws-table-cursor-bg;
     text-style: none;
 }
 
 LibraryList > .option-list--option-hover {
-    background: $gw-panel-hover;
+    background: $ws-panel-hover;
 }
 
 #prompts-title {
@@ -609,17 +609,17 @@ LibraryList > .option-list--option-hover {
 #prompt-template-empty,
 #skill-empty {
     height: auto;
-    color: $gw-muted;
+    color: $ws-muted;
 }
 
 #metadata-scroll {
     height: 24%;
     min-height: 4;
     max-height: 11;
-    border-top: solid $gw-border;
+    border-top: solid $ws-border;
     border-title-color: $primary;
     border-title-style: bold;
-    background: $gw-surface;
+    background: $ws-surface;
     padding: 0 1;
     scrollbar-size-vertical: 1;
 }
@@ -647,15 +647,15 @@ SettingsPopup .dialog-actions {
 
 .integration-detail {
     height: auto;
-    color: $gw-muted;
+    color: $ws-muted;
     margin-left: 4;
     margin-bottom: 1;
 }
 
 .integration-note {
     height: auto;
-    color: $gw-muted;
-    background: $gw-panel;
+    color: $ws-muted;
+    background: $ws-panel;
     border-left: solid $primary;
     padding: 1 2;
     margin-top: 1;
@@ -675,7 +675,7 @@ SettingsPopup .dialog-actions {
 
 .dialog-help {
     height: auto;
-    color: $gw-muted;
+    color: $ws-muted;
     margin-bottom: 1;
 }
 
@@ -707,8 +707,8 @@ SettingsPopup .dialog-actions {
 #rewrite-result {
     height: 1fr;
     border: none;
-    border-left: solid $gw-border;
-    background: $gw-surface;
+    border-left: solid $ws-border;
+    background: $ws-surface;
     margin: 1 0;
 }
 

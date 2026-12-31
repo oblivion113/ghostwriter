@@ -1,5 +1,5 @@
 [project]
-name = "ghostwriter"
+name = "wellspring"
 version = "0.2.0"
 description = "Enhanced terminal input for coding CLIs with direct API rewriting"
 readme = "README.md"
@@ -24,11 +24,11 @@ dependencies = [
 ]
 
 [project.scripts]
-ghostwriter = "ghostwriter:main"
-ghostwriter-edit = "ghostwriter:main_edit"
-ghostwriter-agy = "ghostwriter:main_antigravity_edit"
-ghostwriter-claude = "ghostwriter:main_claude_edit"
-ghostwriter-pi = "ghostwriter:main_pi_edit"
+wellspring = "wellspring:main"
+wellspring-edit = "wellspring:main_edit"
+wellspring-agy = "wellspring:main_antigravity_edit"
+wellspring-claude = "wellspring:main_claude_edit"
+wellspring-pi = "wellspring:main_pi_edit"
 
 [build-system]
 requires = ["uv_build>=0.12.3,<0.13.0"]

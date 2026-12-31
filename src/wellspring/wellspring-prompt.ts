@@ -1,4 +1,4 @@
-// Managed by Ghostwriter (Pi prompt integration).
+// Managed by Wellspring (Pi prompt integration).
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -15,9 +15,9 @@ async function editPrompt(tui: TUI, editor: EditorComponent) {
     writeFileSync(file, original, { mode: 0o600 });
     tui.stop();
     try {
-      const child = spawn("ghostwriter-pi", [file], { stdio: "inherit" });
+      const child = spawn("wellspring-pi", [file], { stdio: "inherit" });
       const [code, signal] = await once(child, "close");
-      if (code !== 0) throw new Error(`ghostwriter-pi exited with ${signal ?? code}`);
+      if (code !== 0) throw new Error(`wellspring-pi exited with ${signal ?? code}`);
       const edited = readFileSync(file, "utf8");
       if (edited !== original) editor.setText(edited);
     } finally {
@@ -40,7 +40,7 @@ export default function (pi: ExtensionAPI) {
       const handleInput = editor.handleInput.bind(editor);
       editor.handleInput = (data) => {
         if (!keys.matches(data, "app.editor.external")) return handleInput(data);
-        void editPrompt(tui, editor).catch(error => ctx.ui.notify(`Ghostwriter: ${error}`, "error"));
+        void editPrompt(tui, editor).catch(error => ctx.ui.notify(`Wellspring: ${error}`, "error"));
       };
       return editor;
     });

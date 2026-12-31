@@ -37,7 +37,7 @@ class IntegrationsScreen(SettingsPopup[dict[str, bool] | None]):
     def compose_body(self) -> ComposeResult:
         with VerticalScroll(classes="settings-body", can_focus=False):
             yield Static(
-                "Ghostwriter detects installed tools on this machine but never changes "
+                "Wellspring detects installed tools on this machine but never changes "
                 "their settings until you check them and choose Apply.",
                 classes="dialog-help",
             )
@@ -57,7 +57,7 @@ class IntegrationsScreen(SettingsPopup[dict[str, bool] | None]):
                 )
             yield Static(
                 "Other CLIs (Ctrl+G external editor)\n"
-                'Set VISUAL="ghostwriter-edit" or EDITOR="ghostwriter-edit" in your shell profile.',
+                'Set VISUAL="wellspring-edit" or EDITOR="wellspring-edit" in your shell profile.',
                 classes="integration-note",
                 markup=False,
             )

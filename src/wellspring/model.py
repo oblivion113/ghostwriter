@@ -120,7 +120,7 @@ def refresh_attachment_editor_paths(
         key=lambda update: len(update[1]),
         reverse=True,
     ):
-        placeholder = f"__GW_MARKER_UPDATE_{attachment.id}__"
+        placeholder = f"__WS_MARKER_UPDATE_{attachment.id}__"
         text = text.replace(old_token, placeholder)
         attachment.editor_path = editor_path
         placeholders.append((placeholder, attachment.editor_token))
@@ -201,7 +201,7 @@ def serialize_draft(draft: Draft, cwd: Path) -> str:
     ):
         if attachment.editor_token not in text:
             continue
-        placeholder = f"__GW_SERIALIZED_ATTACHMENT_{attachment.id}__"
+        placeholder = f"__WS_SERIALIZED_ATTACHMENT_{attachment.id}__"
         text = text.replace(attachment.editor_token, placeholder)
         replacements.append((placeholder, format_file_reference(attachment.source, cwd)))
         inline_ids.add(attachment.id)

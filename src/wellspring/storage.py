@@ -12,13 +12,13 @@ from .model import Draft
 
 def clear_legacy_image_cache(directory: Path | None = None) -> None:
     """Remove image copies created by draft schema versions before version 3."""
-    cache_directory = directory or user_cache_path("ghostwriter") / "images"
+    cache_directory = directory or user_cache_path("wellspring") / "images"
     shutil.rmtree(cache_directory, ignore_errors=True)
 
 
 class DraftStore:
     def __init__(self, path: Path | None = None) -> None:
-        self.path = path or user_state_path("ghostwriter") / "draft.json"
+        self.path = path or user_state_path("wellspring") / "draft.json"
 
     def load(self) -> Draft:
         try:
