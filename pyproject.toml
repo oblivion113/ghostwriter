@@ -18,6 +18,7 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.28.1,<1",
+    "pillow>=12.3.0",
     "platformdirs>=4.11.5",
     "textual>=8.2.8",
 ]
