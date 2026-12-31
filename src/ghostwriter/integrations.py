@@ -11,11 +11,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-_PI_BLOCK_START = "# >>> ghostwriter pi >>>"
-_PI_BLOCK_END = "# <<< ghostwriter pi <<<"
-_PI_BLOCK_PATTERN = re.compile(
-    rf"\n?{re.escape(_PI_BLOCK_START)}\n.*?\n{re.escape(_PI_BLOCK_END)}\n?",
-    re.DOTALL,
+_PI_EXTENSION = Path(__file__).with_name("ghostwriter-prompt.ts")
+_PI_LEGACY_WRAPPER = re.compile(
+    r"^# >>> ghostwriter pi >>>\n.*?^# <<< ghostwriter pi <<<$\n?", re.MULTILINE | re.DOTALL
 )
 
 
@@ -49,7 +47,9 @@ class HarnessIntegration(Protocol):
 
 
 def _default_pi_agent_dir() -> Path:
-    configured = os.environ.get("PI_AGENT_DIR", "").strip()
+    configured = os.environ.get("PI_CODING_AGENT_DIR", "").strip() or os.environ.get(
+        "PI_AGENT_DIR", ""
+    ).strip()
     if configured:
         return Path(configured).expanduser()
     return Path.home() / ".pi" / "agent"
@@ -146,6 +146,7 @@ def _read_json_settings(path: Path) -> dict[str, object]:
 class PiIntegration:
     id = "pi"
     name = "Pi (Ctrl+G)"
+    summary = "Open Ghostwriter on Ctrl+G only in Pi's main prompt, leaving other editors unchanged."
 
     def __init__(
         self,
@@ -153,38 +154,14 @@ class PiIntegration:
         profile_path: Path | None = None,
         shell: str | None = None,
         agent_dir: Path | None = None,
-        editor_command: str = "ghostwriter-pi",
     ) -> None:
-        self.shell_name = _detect_shell_name(shell)
         self.profile_path = (
             profile_path.expanduser()
             if profile_path is not None
-            else _default_shell_profile_path(self.shell_name)
+            else _default_shell_profile_path(_detect_shell_name(shell))
         )
         self.agent_dir = (agent_dir or _default_pi_agent_dir()).expanduser()
-        self.editor_command = editor_command
-
-    @property
-    def summary(self) -> str:
-        return (
-            f"Configure pi to open {self.editor_command} on Ctrl+G via {self.profile_path} "
-            "(without changing global $EDITOR)"
-        )
-
-    def _managed_block(self) -> str:
-        if self.shell_name == "fish":
-            body = (
-                "function pi --wraps pi\n"
-                f"  env VISUAL={self.editor_command} EDITOR={self.editor_command} command pi $argv\n"
-                "end"
-            )
-        else:
-            body = (
-                "pi() {\n"
-                f'  VISUAL="{self.editor_command}" EDITOR="{self.editor_command}" command pi "$@"\n'
-                "}"
-            )
-        return f"{_PI_BLOCK_START}\n{body}\n{_PI_BLOCK_END}\n"
+        self.extension = self.agent_dir / "extensions" / _PI_EXTENSION.name
 
     def _read_profile(self) -> str:
         try:
@@ -192,9 +169,20 @@ class PiIntegration:
         except FileNotFoundError:
             return ""
 
-    def _is_configured_in_profile(self) -> bool:
-        content = self._read_profile()
-        return _PI_BLOCK_START in content and _PI_BLOCK_END in content
+    def _remove_legacy_wrapper(self) -> str:
+        original = self._read_profile()
+        cleaned = _PI_LEGACY_WRAPPER.sub("", original)
+        if cleaned == original:
+            return "Restart Pi."
+        _atomic_write_text(self.profile_path.resolve(), cleaned, default_mode=0o644)
+        return f"Removed the wrapper from {self.profile_path}. Start Pi in a new terminal."
+
+    def _owns_extension(self) -> bool:
+        return (
+            not self.extension.is_symlink()
+            and self.extension.is_file()
+            and self.extension.read_bytes() == _PI_EXTENSION.read_bytes()
+        )
 
     def detect(self) -> HarnessStatus:
         pi_bin = shutil.which("pi")
@@ -203,11 +191,14 @@ class PiIntegration:
         except OSError:
             has_dir = False
         detected = pi_bin is not None or has_dir
-        configured = detected and self._is_configured_in_profile()
+        legacy = detected and _PI_LEGACY_WRAPPER.search(self._read_profile()) is not None
+        configured = detected and not legacy and self._owns_extension()
         if not detected:
             detail = "pi not found on PATH"
+        elif legacy:
+            detail = f"Enable to replace the legacy wrapper in {self.profile_path}."
         elif configured:
-            detail = f"Configured in {self.profile_path}"
+            detail = f"Configured in {self.extension}"
         else:
             location = pi_bin or str(self.agent_dir)
             detail = f"Found {location} (not configured)"
@@ -221,36 +212,19 @@ class PiIntegration:
         )
 
     def configure(self) -> str:
-        existing = self._read_profile()
-        block = self._managed_block()
-        if _PI_BLOCK_PATTERN.search(existing):
-            updated = _PI_BLOCK_PATTERN.sub("\n" + block, existing, count=1).lstrip("\n")
+        if self.extension.is_symlink() or self.extension.exists():
+            if not self._owns_extension():
+                raise FileExistsError(f"Refusing to overwrite {self.extension}; move it first.")
         else:
-            if not existing:
-                updated = block
-            elif existing.endswith("\n\n"):
-                updated = existing + block
-            elif existing.endswith("\n"):
-                updated = existing + "\n" + block
-            else:
-                updated = existing + "\n\n" + block
-        _atomic_write_text(self.profile_path, updated, default_mode=0o644)
-        return (
-            f"Configured Pi Ctrl+G wrapper in {self.profile_path}. "
-            f"Run `source {self.profile_path}` or open a new shell, then press Ctrl+G inside pi."
-        )
+            _atomic_write_text(self.extension, _PI_EXTENSION.read_text(encoding="utf-8"))
+        return f"Configured Pi Ctrl+G in {self.extension}. {self._remove_legacy_wrapper()}"
 
     def unconfigure(self) -> str:
-        if not self.profile_path.exists():
-            return f"{self.profile_path} does not exist; nothing to change."
-        existing = self._read_profile()
-        if not _PI_BLOCK_PATTERN.search(existing):
-            return f"No Ghostwriter Pi configuration found in {self.profile_path}."
-        cleaned = _PI_BLOCK_PATTERN.sub("\n", existing)
-        cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip("\n")
-        updated = (cleaned + "\n") if cleaned else ""
-        _atomic_write_text(self.profile_path, updated, default_mode=0o644)
-        return f"Removed Ghostwriter Pi wrapper from {self.profile_path}."
+        message = "No managed Pi extension found."
+        if self._owns_extension():
+            self.extension.unlink()
+            message = f"Removed {self.extension}."
+        return f"{message} {self._remove_legacy_wrapper()}"
 
 
 class AntigravityIntegration:

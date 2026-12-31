@@ -17,59 +17,63 @@ from ghostwriter.integrations import (
 )
 
 
-def test_pi_integration_detects_configures_and_unconfigures_safely(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_pi_installs_only_the_prompt_extension(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     profile = tmp_path / ".zshrc"
-    profile.write_text('export PATH="$HOME/.local/bin:$PATH"\n', encoding="utf-8")
     agent_dir = tmp_path / "pi-agent"
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(agent_dir))
     agent_dir.mkdir()
-    monkeypatch.setattr(
-        "ghostwriter.integrations.shutil.which",
-        lambda name: "/opt/homebrew/bin/pi" if name == "pi" else None,
-    )
+    settings = agent_dir / "settings.json"
+    original = '{"externalEditor": "code --wait"}'
+    settings.write_text(original)
+    integration = PiIntegration(profile_path=profile)
+    extension = agent_dir / "extensions/ghostwriter-prompt.ts"
+    assert integration.detect().detected and not integration.detect().configured
 
-    integration = PiIntegration(profile_path=profile, shell="/bin/zsh", agent_dir=agent_dir)
-    before = integration.detect()
-    assert before.detected is True
-    assert before.configured is False
-
-    message = integration.configure()
-    assert str(profile) in message
-    saved = profile.read_text(encoding="utf-8")
-    assert 'export PATH="$HOME/.local/bin:$PATH"' in saved
-    assert 'VISUAL="ghostwriter-pi" EDITOR="ghostwriter-pi" command pi "$@"' in saved
-    assert integration.detect().configured is True
-
-    # Re-applying is idempotent and does not duplicate the managed block.
+    assert str(extension) in integration.configure()
     integration.configure()
-    assert profile.read_text(encoding="utf-8").count("# >>> ghostwriter pi >>>") == 1
+    assert integration.detect().configured
+    assert '"app.editor.external"' in extension.read_text()
+    assert not profile.exists()
+    assert settings.read_text() == original
 
     integration.unconfigure()
-    assert profile.read_text(encoding="utf-8") == 'export PATH="$HOME/.local/bin:$PATH"\n'
-    assert integration.detect().configured is False
+    assert not integration.detect().configured
+    assert not extension.exists()
+    assert settings.read_text() == original
 
 
-def test_pi_integration_supports_fish_shell_syntax(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    profile = tmp_path / "config.fish"
-    monkeypatch.setattr(
-        "ghostwriter.integrations.shutil.which",
-        lambda name: "/opt/homebrew/bin/pi" if name == "pi" else None,
+@pytest.mark.parametrize("action", ["configure", "unconfigure"])
+def test_pi_removes_only_the_legacy_wrapper(tmp_path: Path, action: str) -> None:
+    profile = tmp_path / ".zshrc"
+    target = tmp_path / "dotfiles"
+    profile.symlink_to(target)
+    before = 'export EDITOR="nvim"\n\n'
+    after = 'alias p="pi"\n'
+    wrapper = (
+        '# >>> ghostwriter pi >>>\npi() {\n'
+        '  VISUAL="ghostwriter-pi" EDITOR="ghostwriter-pi" command pi "$@"\n'
+        '}\n# <<< ghostwriter pi <<<\n'
     )
+    target.write_text(before + wrapper + after)
+    integration = PiIntegration(profile_path=profile, agent_dir=tmp_path)
+    assert not integration.detect().configured
+    assert str(profile) in integration.detect().detail
+    getattr(integration, action)()
+    assert profile.is_symlink()
+    assert target.read_text() == before + after
+    assert integration.detect().configured == (action == "configure")
 
-    integration = PiIntegration(profile_path=profile, shell="/opt/homebrew/bin/fish")
-    integration.configure()
-    saved = profile.read_text(encoding="utf-8")
-    assert "function pi --wraps pi" in saved
-    assert "env VISUAL=ghostwriter-pi EDITOR=ghostwriter-pi command pi $argv" in saved
-    assert integration.detect().configured is True
 
+def test_pi_leaves_foreign_extension_untouched(tmp_path: Path) -> None:
+    extension = tmp_path / "extensions/ghostwriter-prompt.ts"
+    extension.parent.mkdir()
+    extension.write_text("// local extension\n")
+    integration = PiIntegration(profile_path=tmp_path / "config.fish", agent_dir=tmp_path)
+    assert not integration.detect().configured
+    with pytest.raises(FileExistsError):
+        integration.configure()
     integration.unconfigure()
-    assert profile.read_text(encoding="utf-8") == ""
+    assert extension.read_text() == "// local extension\n"
 
 
 def test_antigravity_integration_detects_configures_and_unconfigures_safely(

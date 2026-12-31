@@ -55,7 +55,8 @@ def test_setup_reuses_installed_commands(
         assert ("to PATH" in result.stderr) == (location == "tools")
 
     assert not (tmp_path / "installs").exists()
-    assert (tmp_path / ".zshrc").read_text().count("# >>> ghostwriter pi >>>") == 1
+    assert not (tmp_path / ".zshrc").exists()
+    assert (tmp_path / ".pi/agent/extensions/ghostwriter-prompt.ts").is_file()
     settings = tmp_path / ".gemini/antigravity-cli/settings.json"
     assert json.loads(settings.read_text())["editor"] == "ghostwriter-agy"
 

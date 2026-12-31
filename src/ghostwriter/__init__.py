@@ -179,4 +179,13 @@ def main_claude_edit() -> None:
 
 
 def main_pi_edit() -> None:
+    # Older Pi shell wrappers also expose this command to child processes such as Git.
+    if len(sys.argv) == 2 and not sys.argv[1].startswith("-"):
+        path = Path(sys.argv[1])
+        if path.name != "prompt.md" or not path.parent.name.startswith("pi-editor-"):
+            fallbacks = (["notepad"],) if os.name == "nt" else (["nano"], ["vi"])
+            editor = _resolve_regular_editor(fallbacks)
+            if editor is None:
+                sys.exit("ghostwriter-pi: no regular editor found; set EDITOR")
+            sys.exit(subprocess.run([*editor, str(path)], check=False).returncode)
     _run_editor_wrapper("ghostwriter-pi", "pi")

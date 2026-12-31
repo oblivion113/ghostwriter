@@ -1473,6 +1473,42 @@ def test_claude_entry_point_sends_only_prompts_to_ghostwriter(
         assert composed == [] and launched == [expected]
 
 
+@pytest.mark.parametrize(
+    ("file", "editor", "expected"),
+    [
+        ("/tmp/pi-editor-abc123/prompt.md", "nvim", None),
+        ("/repo/prompt.md", "code --wait", ["/bin/code", "--wait"]),
+        ("/tmp/pi-editor-abc123/other.md", "nvim", ["/bin/nvim"]),
+        ("/repo/.git/COMMIT_EDITMSG", "ghostwriter-pi", ["/bin/nano"]),
+    ],
+)
+def test_pi_entry_point_protects_non_prompt_files_in_legacy_shells(
+    monkeypatch: pytest.MonkeyPatch, file: str, editor: str, expected: list[str] | None
+) -> None:
+    import ghostwriter
+
+    monkeypatch.setenv("EDITOR", editor)
+    monkeypatch.setattr("sys.argv", ["ghostwriter-pi", file])
+    monkeypatch.setattr("ghostwriter.shutil.which", lambda name: f"/bin/{name}")
+    composed = []
+    monkeypatch.setattr(
+        ghostwriter, "_run_editor_wrapper", lambda prog, caller: composed.append((prog, caller))
+    )
+
+    def fake_run(command: list[str], *, check: bool) -> SimpleNamespace:
+        assert expected is not None and command == [*expected, file]
+        return SimpleNamespace(returncode=4)
+
+    monkeypatch.setattr("ghostwriter.subprocess.run", fake_run)
+    if expected is None:
+        ghostwriter.main_pi_edit()
+        assert composed == [("ghostwriter-pi", "pi")]
+    else:
+        with pytest.raises(SystemExit) as exit_info:
+            ghostwriter.main_pi_edit()
+        assert exit_info.value.code == 4 and not composed
+
+
 def test_ensure_tty_stdio_rebinds_piped_stderr_to_stdout_tty(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -14,6 +14,7 @@ Agents may edit the local `settings.js` directly when the user asks for a settin
 - `skills.py`: `Skill` metadata and local `SKILL.md` discovery (project ancestors + global folders)
 - `editor_session.py`: `$EDITOR` (`Ctrl+G`) session handoff, caller detection (`claude`, `pi`, `antigravity`, generic), and syntax formatting
 - `integrations.py`, `integration_screens.py`: opt-in harness configuration (shared by `./scripts/setup` and Settings UI)
+- `ghostwriter-prompt.ts`: Pi extension for the main prompt only. Pi dialogs use the same temporary filenames, so the extension handles the key in the prompt instead of changing Pi’s editor settings.
 - `rewrite/`: streaming Chat Completions client, prompts, attachment protection, review, key configuration
 - `file_screens.py`: folder input and multi-select directory tree
 - `files.py`, `system_search.py`, `completions.py`: multi-root `fd`/`rg`/Python indexing, in-memory fuzzy search, completions
