@@ -63,6 +63,7 @@ from .files import (
     looks_like_image,
     read_text_preview,
 )
+from .image_preview import PreviewPanel
 from .integration_screens import IntegrationsScreen
 from .integrations import HarnessIntegration, default_integrations, detect_integrations
 from .layout import uses_stacked_layout
@@ -379,6 +380,7 @@ class GhostwriterApp(App[None]):
         self.selected_attachment_id: str | None = None
         self.initial_paths = initial_paths or []
         self._prompt_editor: PromptTextArea | None = None
+        self._preview = PreviewPanel(EMPTY_PREVIEW_TEXT, id="preview-message", markup=False)
         self._shared_http_client: httpx.AsyncClient | None = None
         rewrite_config = self.config.rewrite
         self.rewrite_defaults = RewriteOptions(
@@ -661,7 +663,7 @@ class GhostwriterApp(App[None]):
                 with Horizontal(id="preview-header"):
                     yield Label("PREVIEW", classes="section-title")
                     yield Static("", id="preview-path", markup=False)
-                yield Static(EMPTY_PREVIEW_TEXT, id="preview-message", markup=False)
+                yield self._preview
                 yield TextArea(
                     "",
                     id="text-preview",
@@ -700,6 +702,13 @@ class GhostwriterApp(App[None]):
             self._add_paths(self.initial_paths)
         self._refresh_progress()
         self.query_one("#prompt-editor", TextArea).focus()
+
+    def post_display_hook(self) -> None:
+        self._preview.sync_image()
+
+    def on_exit_app(self) -> None:
+        # Textual stops the terminal driver before on_unmount.
+        self._preview.clear_image()
 
     async def on_unmount(self) -> None:
         self._capture_text()
@@ -1975,26 +1984,28 @@ class GhostwriterApp(App[None]):
     def _show_attachment_preview(self, attachment: Attachment | None) -> None:
         text_preview = self.query_one("#text-preview", TextArea)
         path = self.query_one("#preview-path", Static)
-        message = self.query_one("#preview-message", Static)
+        message = self._preview
         if text_preview.display:
             text_preview.clear()
             text_preview.display = False
 
+        path.display = attachment is not None
+        if attachment is not None:
+            path.update(attachment.display_path)
+            if attachment.kind == "image" and attachment.source.is_file():
+                message.display = True
+                message.show_image(attachment.source)
+                return
+
+        message.clear_image()
         if attachment is None:
-            path.display = False
             message.display = True
             message.update(EMPTY_PREVIEW_TEXT)
             return
 
-        path.display = True
-        path.update(attachment.display_path)
         if attachment.source.is_dir():
             message.display = True
             message.update("Directory preview unavailable")
-            return
-        if attachment.kind == "image" and attachment.source.exists():
-            message.display = True
-            message.update("Image preview not supported")
             return
 
         try:

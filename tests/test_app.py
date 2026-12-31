@@ -1577,6 +1577,7 @@ def test_app_import_defers_httpx_and_package_exports_app_lazily() -> None:
                 "assert 'textual' not in sys.modules; "
                 "import ghostwriter.app; "
                 "assert 'httpx' not in sys.modules; "
+                "assert 'PIL' not in sys.modules; "
                 "from ghostwriter import GhostwriterApp; "
                 "assert GhostwriterApp is ghostwriter.app.GhostwriterApp"
             ),
