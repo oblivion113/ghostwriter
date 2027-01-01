@@ -19,16 +19,13 @@ class SessionBanner(Horizontal):
         self.caller = caller
         self._mark_width = 8 if caller == "Antigravity" else 4
 
-    def _key_hints(self) -> tuple[str, str]:
-        if self.caller:
-            return (
-                "Ctrl+N New draft · Ctrl+T Tab options · Ctrl+Enter Return · Ctrl+Q Cancel",
-                "Ctrl+N  New draft    Ctrl+T  Tab options\nCtrl+Enter  Return    Ctrl+Q  Cancel",
-            )
-        return (
-            "Ctrl+N New draft · Ctrl+T Tab options · F5 Copy · Ctrl+Q Quit",
-            "Ctrl+N  New draft    Ctrl+T  Tab options\nF5  Copy    Ctrl+Q  Quit",
-        )
+    def _key_hints(self, available: int) -> str:
+        delivery = "Ctrl+Enter Return · Ctrl+Q Cancel" if self.caller else "F5 Copy · Ctrl+Q Quit"
+        for tabs in ("Ctrl+N New draft · Ctrl+T Tab options", "Ctrl+N New · Ctrl+T Tabs"):
+            hints = f"{tabs} · {delivery}"
+            if len(hints) <= available:
+                return hints
+        return delivery
 
     def compose(self) -> ComposeResult:
         name = {"Pi": "Pi CLI", "Antigravity": "Antigravity CLI"}.get(
@@ -39,20 +36,16 @@ class SessionBanner(Horizontal):
             if self.caller
             else "Standalone · Drafts saved locally"
         )
-        single_line, _ = self._key_hints()
         yield Static(id="session-mark")
         with Vertical(id="session-details"):
             yield Static(name, id="session-name", markup=False)
             yield Static(mode, id="session-mode")
-        yield Static(single_line, id="session-keys")
+        yield Static(id="session-keys")
 
     def on_resize(self) -> None:
-        self.set_class(self.size.width < 88, "narrow")
-        single_line, two_line = self._key_hints()
         details_width = 40 if self.caller else 34
-        needed = self._mark_width + 2 + details_width + 2 + len(single_line)
-        keys = self.query_one("#session-keys", Static)
-        keys.update(single_line if self.size.width >= needed else two_line)
+        available = self.size.width - self._mark_width - details_width - 4
+        self.query_one("#session-keys", Static).update(self._key_hints(available))
 
     def apply_palette(self, palette: ThemePalette) -> None:
         if self.caller == "Antigravity":

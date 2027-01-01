@@ -940,7 +940,10 @@ async def test_settings_and_keymap_resize_and_scroll_without_reflowing_editor(tm
         assert_centered_dialog(app)
         assert editor_pane.region == original_region
         wide_dialog = app.screen.query_one(".settings-dialog").region
-        assert wide_dialog.width > 100 and wide_dialog.height > 22
+        assert 80 <= wide_dialog.width <= 96 and wide_dialog.height > 22
+        choices = app.screen.query_one(OptionList)
+        assert choices.virtual_size.height == 3 * choices.option_count - 1
+        assert choices.max_scroll_y == 0
         await pilot.resize_terminal(100, 50)
         await pilot.pause()
         assert app.default_screen.has_class("stacked")
@@ -974,6 +977,7 @@ async def test_settings_and_keymap_resize_and_scroll_without_reflowing_editor(tm
         await pilot.pause()
         assert_centered_dialog(app)
         assert not app.screen.has_class("settings-compact")
+        assert app.screen.query_one(".settings-dialog").region.width == wide_dialog.width
         await pilot.click("#settings-close")
         assert app.screen is app.default_screen
         await pilot.press("f1", "escape")
@@ -1015,7 +1019,7 @@ async def test_all_surfaces_and_buttons_stay_consistent_across_themes(tmp_path: 
     async with app.run_test(size=(120, 40)) as pilot:
         editor = app.query_one("#prompt-editor")
         deliver = app.query_one("#deliver")
-        secondary_btn = app.query_one("#select-all")
+        select_all = app.query_one("#select-all")
         for theme_name in app.SIGNATURE_THEMES:
             app.theme = theme_name
             await pilot.pause()
@@ -1037,9 +1041,55 @@ async def test_all_surfaces_and_buttons_stay_consistent_across_themes(tmp_path: 
             assert editor.styles.color.hex == palette.ink.upper()
             assert deliver.styles.background.hex == palette.primary.upper()
             assert deliver.styles.color.hex == palette.primary_fg.upper()
-            assert secondary_btn.styles.background.hex == palette.btn_bg.upper()
-            assert secondary_btn.styles.color.hex == palette.btn_fg.upper()
+            assert select_all.styles.background == deliver.styles.background
+            assert select_all.styles.color == deliver.styles.color
+            for selector in (
+                "#prompts",
+                "#quick-rewrite-btn",
+                "#browse-files",
+                "#reset-folder",
+                "#insert-attachment",
+                "#replace-attachment",
+                "#remove-attachment",
+            ):
+                button = app.query_one(selector)
+                assert button.styles.background.is_transparent
+                assert button.styles.color == app.query_one("#help").styles.color
             assert editor.theme == f"ws-{theme_name}"
+
+
+@pytest.mark.asyncio
+async def test_workspace_labels_and_hints_follow_the_layout() -> None:
+    app = WellspringApp()
+    async with app.run_test(size=(195, 54)) as pilot:
+        folder = app.query_one("#folder-name")
+        path = app.query_one("#folder-path")
+        reset = app.query_one("#reset-folder")
+        assert folder.render().plain == "FILES"
+        assert path.region.y > folder.region.bottom
+        assert path.region.y == app.query_one("#browse-files").region.y == reset.region.y
+        assert reset.region.width > 3
+        assert not app.query_one("#attachments").show_header
+
+        progress = app.query_one("#progress")
+        keys = app.query_one("#session-keys")
+        assert progress.display and "@ files" in progress.render().plain
+        assert progress.region.y == app.query_one("#prompt-header").region.y
+        assert "@ files" not in keys.render().plain and "\n" not in keys.render().plain
+        assert keys.region.y == app.query_one("#session-mode").region.y
+        assert "F5 Copy" in keys.render().plain
+        app._set_status("Rewriting…")
+        assert progress.display and progress.render().plain == "Rewriting…"
+        app._set_status("")
+        await pilot.resize_terminal(100, 54)
+        await pilot.pause()
+        assert not app.query_one("#session-banner").display
+        assert progress.display and "@ files" in progress.render().plain
+        refresh = app.query_one("#refresh-workspace")
+        assert "Reset" in refresh.label.plain
+        assert refresh.region.right == reset.region.right
+        assert app.query_one("#preview-header").region.y > app.query_one("#attachment-actions").region.bottom
+        assert app.query_one("#select-all").region.x == app.query_one("#prompt-editor").region.x
 
 
 @pytest.mark.asyncio
@@ -1062,6 +1112,15 @@ async def test_layout_uses_aspect_ratio_and_splitter_is_draggable(tmp_path: Path
         await pilot.mouse_up("#tabs-handle")
         await pilot.pause()
         assert app.query_one("#draft-tabs").size.width > original_tabs_width
+        assert app.query_one("#select-all").region.x == app.query_one("#tabs-handle").region.right
+        assert app.query_one("#quick-rewrite-btn").region.right <= app.query_one("#help").region.x
+
+        await pilot.mouse_down("#tabs-handle")
+        await pilot.hover("#prompt-region", offset=(42, 8))
+        await pilot.mouse_up("#tabs-handle")
+        await pilot.pause()
+        assert app.query_one("#utility-actions").region.y > app.query_one("#select-all").region.y
+        assert app.query_one("#actions").max_scroll_x == 0
 
         await pilot.mouse_down("#attachments-handle")
         await pilot.hover("#side-pane", offset=(10, 16))
@@ -1165,6 +1224,8 @@ async def test_copy_button_copies_formatted_prompt_with_resolved_paths(
         editor = app.query_one("#prompt-editor")
         editor.cursor_location = (2, len("Line 2 "))
         app._add_attachment(source)
+        await pilot.press("f5")
+        assert copied.pop() == 'Line 1\n\nLine 2 @"notes with spaces.md"'
         await pilot.click("#select-all")
         await pilot.click("#copy")
         await pilot.pause()

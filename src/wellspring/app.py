@@ -128,7 +128,7 @@ MIN_WRITING_WIDTH = 30
 MIN_ATTACHMENTS_HEIGHT = 3
 MIN_PREVIEW_CHROME = 10
 EMPTY_PREVIEW_TEXT = "No attachment selected\nType @ or press Ctrl+O to attach files"
-IDLE_PROMPT_HINT = "@ files  ·  / skills & prompts  ·  F4 rewrite"
+IDLE_PROMPT_HINT = "@ files · / skills & prompts · F4 rewrite"
 
 
 def _remove_token_occurrences(text: str, token: str) -> str:
@@ -215,10 +215,6 @@ class PromptPane(Vertical):
 
     def resize_prompt(self, height: int) -> None:
         self.set_class(height < 18, "short")
-        self.set_class(self.size.width < 72, "narrow")
-        self.query_one("#prompts", Button).label = (
-            "Library" if self.size.width < 64 else "Skills & Prompts"
-        )
         roomy = not self.screen.has_class("stacked") and self.size.width >= 76 and height >= 18
         self.set_class(roomy, "roomy")
         self.sync_tabs_width(roomy)
@@ -231,6 +227,15 @@ class PromptPane(Vertical):
         region_width = self.query_one("#prompt-region").size.width or self.size.width
         max_width = max(MIN_TABS_WIDTH, min(MAX_TABS_WIDTH, region_width - MIN_WRITING_WIDTH))
         tabs.styles.width = max(MIN_TABS_WIDTH, min(max_width, self.tabs_width))
+
+
+class WritingArea(Vertical):
+    def on_resize(self, event: Resize) -> None:
+        width = event.size.width
+        self.set_class(width < 74, "narrow")
+        self.set_class(width < 64, "tight")
+        self.set_class(width < 48 and event.size.height >= 5, "wrap-actions")
+        self.query_one("#prompts", Button).label = "Skills" if width < 64 else "Skills & Prompts"
 
 
 class PromptTextArea(TextArea):
@@ -553,26 +558,15 @@ class WellspringApp(App[None]):
         self.push_screen(SettingsMenu("Theme", commands, back=True))
 
     def compose(self) -> ComposeResult:
-        primary_label = "Return ↵" if self.editor_session is not None else "Copy"
-        primary_tooltip = (
-            "Write formatted prompt back and exit (Ctrl+Enter)"
-            if self.editor_session is not None
-            else "Copy formatted prompt to clipboard (Ctrl+Enter / F5)"
-        )
         with Horizontal(id="workspace"):
             with PromptPane():
                 with Horizontal(id="prompt-header"):
                     yield Label("DRAFT", classes="section-title")
-                    yield Static(
-                        IDLE_PROMPT_HINT,
-                        id="progress",
-                        classes="idle-hint",
-                        markup=False,
-                    )
+                    yield Static(IDLE_PROMPT_HINT, id="progress", markup=False)
                 with Vertical(id="prompt-region"):
                     yield DraftTabs(self.workspace)
                     yield DragHandle(id="tabs-handle")
-                    with Vertical(id="writing-area"):
+                    with WritingArea(id="writing-area"):
                         yield PromptTextArea(
                             self.draft.text,
                             id="prompt-editor",
@@ -582,79 +576,8 @@ class WellspringApp(App[None]):
                             placeholder="Write your prompt…",
                         )
                         yield OptionList(id="prompt-completions", markup=False, compact=True)
-                with HorizontalScroll(id="actions", can_focus=False):
-                    yield Button(
-                        "All",
-                        id="select-all",
-                        classes="tool-button",
-                        compact=True,
-                        flat=True,
-                        tooltip="Select all (Ctrl+A or F7)",
-                    )
-                    for key, label, classes, hint in (
-                        ("copy", "Copy", "tool-button selection-action", "Copy formatted selection (F5)"),
-                        (
-                            "rewrite",
-                            "Rewrite",
-                            "tool-button selection-action",
-                            "Rewrite selection (F4); quick rewrite (F8)",
-                        ),
-                        (
-                            "delete",
-                            "Delete",
-                            "tool-button selection-action danger-action",
-                            "Delete selection, not source files",
-                        ),
-                    ):
-                        yield Button(
-                            label,
-                            id=key,
-                            classes=classes,
-                            compact=True,
-                            flat=True,
-                            tooltip=hint,
-                        )
-                    yield Button(
-                        "Skills & Prompts",
-                        id="prompts",
-                        classes="tool-button",
-                        compact=True,
-                        flat=True,
-                        tooltip="Browse Skills & Prompts (Ctrl+B)",
-                    )
-                    yield Button(
-                        "Rewrite",
-                        id="quick-rewrite-btn",
-                        classes="tool-button",
-                        compact=True,
-                        flat=True,
-                        tooltip="Translate or tidy draft (F4); quick rewrite (F8)",
-                    )
-                    with Horizontal(id="utility-actions"):
-                        yield Button(
-                            "Help",
-                            id="help",
-                            classes="ghost-button",
-                            compact=True,
-                            flat=True,
-                            tooltip="Keyboard shortcuts (F1)",
-                        )
-                        yield Button(
-                            "Settings",
-                            id="settings-menu",
-                            classes="ghost-button",
-                            compact=True,
-                            flat=True,
-                            tooltip="Open Settings (F2)",
-                        )
-                        yield Button(
-                            primary_label,
-                            id="deliver",
-                            classes="tool-button primary-action",
-                            compact=True,
-                            flat=True,
-                            tooltip=primary_tooltip,
-                        )
+                        with HorizontalScroll(id="actions", can_focus=False):
+                            yield from self._writing_actions()
                 with Vertical(id="files-panel"):
                     yield Label("FILES", id="folder-name", classes="section-title", markup=False)
                     with Horizontal(id="folder-row"):
@@ -662,15 +585,15 @@ class WellspringApp(App[None]):
                         yield Button(
                             "Tree",
                             id="browse-files",
-                            classes="tool-button",
+                            classes="ghost-button",
                             compact=True,
                             flat=True,
                             tooltip="Choose folder or insert files (Ctrl+O)",
                         )
                         yield Button(
-                            "↺",
+                            "↺ Reset",
                             id="reset-folder",
-                            classes="ghost-button icon-button",
+                            classes="ghost-button",
                             compact=True,
                             flat=True,
                             tooltip="Reset to project folder",
@@ -680,20 +603,20 @@ class WellspringApp(App[None]):
                 with Horizontal(id="attachments-header"):
                     yield Label("ATTACHMENTS", id="attachments-title", classes="section-title")
                     yield Button(
-                        "↻",
+                        "↻ Reset",
                         id="refresh-workspace",
-                        classes="ghost-button icon-button",
+                        classes="ghost-button",
                         compact=True,
                         flat=True,
                         tooltip="Refresh Skills, Prompts, and file index (Ctrl+R)",
                     )
-                yield DataTable(id="attachments", cursor_type="row")
+                yield DataTable(id="attachments", cursor_type="row", show_header=False)
                 yield DragHandle(id="attachments-handle")
                 with Horizontal(id="attachment-actions"):
                     yield Button(
                         "Insert",
                         id="insert-attachment",
-                        classes="tool-button",
+                        classes="ghost-button",
                         compact=True,
                         flat=True,
                         tooltip="Insert another reference to the selected attachment at cursor",
@@ -701,7 +624,7 @@ class WellspringApp(App[None]):
                     yield Button(
                         "Replace",
                         id="replace-attachment",
-                        classes="tool-button",
+                        classes="ghost-button",
                         compact=True,
                         flat=True,
                         tooltip="Replace every reference to the selected attachment with another file",
@@ -709,7 +632,7 @@ class WellspringApp(App[None]):
                     yield Button(
                         "Remove",
                         id="remove-attachment",
-                        classes="tool-button danger-action",
+                        classes="ghost-button danger-action",
                         compact=True,
                         flat=True,
                         tooltip="Remove selected attachment and all of its references",
@@ -727,6 +650,52 @@ class WellspringApp(App[None]):
                 )
 
         yield SessionBanner(self.editor_session.caller if self.editor_session else None)
+
+    def _writing_actions(self) -> ComposeResult:
+        for key, label, classes, hint in (
+            ("select-all", "All", "tool-button primary-action", "Select all (Ctrl+A or F7)"),
+            ("copy", "Copy", "ghost-button selection-action", "Copy formatted selection (F5)"),
+            (
+                "rewrite",
+                "Rewrite",
+                "ghost-button selection-action",
+                "Rewrite selection (F4); quick rewrite (F8)",
+            ),
+            (
+                "delete",
+                "Delete",
+                "ghost-button selection-action danger-action",
+                "Delete selection, not source files",
+            ),
+            ("prompts", "Skills & Prompts", "ghost-button", "Browse Skills & Prompts (Ctrl+B)"),
+            (
+                "quick-rewrite-btn",
+                "Rewrite",
+                "ghost-button",
+                "Translate or tidy draft (F4); quick rewrite (F8)",
+            ),
+        ):
+            yield Button(label, id=key, classes=classes, compact=True, flat=True, tooltip=hint)
+        with Horizontal(id="utility-actions"):
+            for key, label, hint in (
+                ("help", "Help", "Keyboard shortcuts (F1)"),
+                ("settings-menu", "Settings", "Open Settings (F2)"),
+            ):
+                yield Button(
+                    label, id=key, classes="ghost-button", compact=True, flat=True, tooltip=hint
+                )
+            yield Button(
+                "Return ↵" if self.editor_session else "Copy",
+                id="deliver",
+                classes="tool-button primary-action",
+                compact=True,
+                flat=True,
+                tooltip=(
+                    "Write formatted prompt back and exit (Ctrl+Enter)"
+                    if self.editor_session
+                    else "Copy formatted prompt to clipboard (Ctrl+Enter / F5)"
+                ),
+            )
 
     def on_resize(self, event: Resize) -> None:
         self._apply_split(event.size)
@@ -797,14 +766,8 @@ class WellspringApp(App[None]):
 
     def _refresh_progress(self) -> None:
         progress = self.query_one("#progress", Static)
-        if self._status_override:
-            progress.set_class(True, "active-status")
-            progress.set_class(False, "idle-hint")
-            progress.update(self._status_override)
-            return
-        progress.set_class(False, "active-status")
-        progress.set_class(True, "idle-hint")
-        progress.update(IDLE_PROMPT_HINT)
+        progress.set_class(bool(self._status_override), "active-status")
+        progress.update(self._status_override or IDLE_PROMPT_HINT)
 
     def _update_attachments_title(self) -> None:
         palette = get_palette(self.theme)
@@ -1239,15 +1202,11 @@ class WellspringApp(App[None]):
         return self._folder_override or self._project_root()
 
     def _display_folder(self) -> None:
-        palette = get_palette(self.theme)
         folder = self._search_root()
         field = self.query_one(FolderInput)
         field.base = folder
         field.value = str(folder)
         field.tooltip = Text(f"{folder} · Tab to complete, Enter to apply, Esc to cancel")
-        title = Text("FILES   ", style=Style(bold=True, color=palette.muted))
-        title.append(folder.name or folder.anchor, style=Style(bold=True, color=palette.ink))
-        self.query_one("#folder-name", Label).update(title)
         self.query_one("#reset-folder", Button).disabled = self._folder_override is None
 
     def action_edit_folder(self) -> None:

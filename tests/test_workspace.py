@@ -59,6 +59,12 @@ async def test_tree_batch_and_folder_search_are_independent_of_project_root(tmp_
         assert app._search_root() == folder and app._project_root() == project
         await pilot.click("#browse-files")
         assert isinstance(app.screen, FileTreeScreen)
+        hint = app.screen.query_one(".tree-hint")
+        insert = app.screen.query_one("#tree-insert")
+        assert insert.region.y > hint.region.bottom
+        assert insert.has_class("primary-action")
+        for selector in ("#tree-folder", "#tree-parent"):
+            assert app.screen.query_one(selector).styles.background.is_transparent
         tree = app.screen.browser
         assert tree.path == folder
         await pilot.pause()

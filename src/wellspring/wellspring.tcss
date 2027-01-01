@@ -42,10 +42,6 @@ Screen {
     text-style: bold;
 }
 
-.narrow #progress.idle-hint {
-    display: none;
-}
-
 #prompt-region {
     height: 1fr;
     min-height: 3;
@@ -228,9 +224,9 @@ TabOptions {
 
 #session-keys {
     width: auto;
-    height: 1fr;
-    content-align: right bottom;
-    text-align: right;
+    height: 1;
+    margin-top: 1;
+    text-wrap: nowrap;
 }
 
 .tall-banner #session-banner {
@@ -243,7 +239,6 @@ TabOptions {
     border-top: none;
 }
 
-#session-banner.narrow #session-keys,
 .compact-banner #session-mark,
 .compact-banner #session-keys {
     display: none;
@@ -405,7 +400,7 @@ PromptTextArea .prompt-template {
     height: 1;
 }
 
-#deliver {
+#deliver, #reset-folder, #refresh-workspace {
     margin-right: 0;
 }
 
@@ -423,6 +418,20 @@ PromptTextArea .prompt-template {
 .narrow #actions .tool-button,
 .narrow #actions .ghost-button {
     min-width: 0;
+}
+
+.tight #actions Button {
+    margin-right: 0;
+}
+
+.wrap-actions #actions {
+    height: 2;
+}
+
+.wrap-actions #utility-actions {
+    dock: bottom;
+    width: 1fr;
+    align-horizontal: right;
 }
 
 .narrow #actions.selecting #help {
@@ -484,10 +493,8 @@ PromptTextArea .prompt-template {
     text-style: bold;
 }
 
-.danger-action {
-    background: $ws-btn-bg;
+.tool-button.danger-action {
     color: $error;
-    text-style: none;
 }
 
 .danger-action:hover,
@@ -495,12 +502,6 @@ PromptTextArea .prompt-template {
     background: $error;
     color: $ws-primary-fg;
     text-style: bold;
-}
-
-.icon-button {
-    min-width: 3;
-    width: 3;
-    margin-right: 0;
 }
 
 /* Workspace and Files strip */
@@ -512,12 +513,9 @@ PromptTextArea .prompt-template {
     height: auto;
 }
 
-#folder-name {
-    margin-bottom: 0;
-}
-
 #folder-row {
-    margin-top: 0;
+    margin-top: 1;
+    align-vertical: middle;
 }
 
 #folder-path {
@@ -566,12 +564,6 @@ PromptTextArea .prompt-template {
     background-tint: 0%;
 }
 
-#attachments > .datatable--header {
-    background: $ws-panel;
-    color: $ws-muted;
-    text-style: bold;
-}
-
 #attachments > .datatable--cursor {
     background: $ws-table-cursor-bg;
     color: $ws-ink;
@@ -586,10 +578,6 @@ PromptTextArea .prompt-template {
     height: 1;
     margin-top: 0;
     margin-bottom: 1;
-}
-
-#attachment-actions .tool-button {
-    min-width: 6;
 }
 
 #preview-header {
@@ -776,11 +764,16 @@ SettingsPopup {
 
 .settings-dialog {
     width: 84%;
-    max-width: 156;
+    max-width: 112;
     height: 82%;
     background: $ws-panel;
     border: round $primary;
     padding: 1 2;
+}
+
+SettingsMenu .settings-dialog,
+KeymapScreen .settings-dialog {
+    max-width: 92;
 }
 
 .settings-compact .settings-dialog {
@@ -794,7 +787,7 @@ SettingsPopup {
 }
 
 .settings-menu-popup.settings-compact .settings-dialog {
-    max-height: 22;
+    max-height: 28;
 }
 
 SettingsPopup.wellspring-suspended {
@@ -834,7 +827,12 @@ SettingsPopup.wellspring-suspended .settings-dialog {
 }
 
 #settings-choices > .option-list--option {
-    padding: 0 1 1 1;
+    padding: 0 1;
+}
+
+#settings-choices > .option-list--separator {
+    color: $ws-surface;
+    background: $ws-surface;
 }
 
 #settings-choices > .option-list--option-highlighted {
@@ -844,10 +842,6 @@ SettingsPopup.wellspring-suspended .settings-dialog {
 
 #settings-choices > .option-list--option-hover {
     background: $ws-panel-hover;
-}
-
-.settings-compact #settings-choices > .option-list--option {
-    padding: 0 1;
 }
 
 #keymap-table {
@@ -943,6 +937,10 @@ LibraryList > .option-list--option-hover {
 SettingsPopup .dialog-actions {
     margin-bottom: 0;
     scrollbar-size-horizontal: 0;
+}
+
+FileTreeScreen .dialog-actions {
+    margin: 1 0 0 0;
 }
 
 /* Integrations and Rewrite dialogs */
@@ -1087,8 +1085,4 @@ Screen.stacked #side-pane {
 
 Screen.stacked #attachments {
     height: 5;
-}
-
-Screen.stacked #attachment-actions {
-    margin: 0;
 }

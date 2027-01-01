@@ -172,17 +172,14 @@ class TabOptions(ModalScreen[TabChoice | None]):
                 placeholder="Use the first line",
                 id="draft-title",
                 max_length=64,
-                compact=True,
             )
             with HorizontalScroll(classes="dialog-actions", can_focus=False):
                 for key, label, style in (
-                    ("save-title", "Rename", "primary-action"),
-                    ("close-draft", "Delete", "danger-action"),
-                    ("cancel-tab", "Cancel", ""),
+                    ("save-title", "Rename", "tool-button primary-action"),
+                    ("close-draft", "Delete", "ghost-button danger-action"),
+                    ("cancel-tab", "Cancel", "ghost-button"),
                 ):
-                    yield Button(
-                        label, id=key, classes=f"tool-button {style}", compact=True, flat=True
-                    )
+                    yield Button(label, id=key, classes=style, compact=True, flat=True)
 
     @on(Input.Submitted)
     @on(Button.Pressed, "#save-title")

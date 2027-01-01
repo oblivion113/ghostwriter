@@ -70,17 +70,18 @@ class SettingsMenu(SettingsPopup[None]):
         super().__init__(title, back=back, classes="settings-menu-popup")
         self.commands = tuple(commands)
 
-    def _options(self, query: str = "") -> Iterable[Option]:
+    def _options(self, query: str = "") -> Iterable[Option | None]:
         terms = query.casefold().split()
         for index, command in enumerate(self.commands):
             if terms:
                 searchable = f"{command.title} {command.help}".casefold()
                 if not all(term in searchable for term in terms):
                     continue
-            label = Text(command.title, style="bold")
+            label = Text().append(command.title, style="bold")
             if command.help:
                 label.append(f"\n{command.help}", style="dim")
             yield Option(label, id=str(index))
+            yield None
 
     def compose_body(self) -> ComposeResult:
         yield Input(placeholder="Type to filter…", id="settings-search", compact=True)

@@ -103,6 +103,10 @@ async def test_per_tab_menu_renames_and_deletes_without_duplicate_and_confirms_n
 
         await pilot.click("#draft-tab-menu-1")
         assert not app.screen.query("#duplicate-draft")
+        assert app.screen.query_one("#draft-title").region.height == 3
+        assert app.screen.query_one("#save-title").has_class("primary-action")
+        for selector in ("#close-draft", "#cancel-tab"):
+            assert app.screen.query_one(selector).styles.background.is_transparent
         await pilot.press("O", "n", "e", "enter")
         assert app.workspace.drafts[0].title == "One"
         assert app.query_one("#draft-tab-1", Button).label.plain == "1  One"

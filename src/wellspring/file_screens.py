@@ -174,9 +174,9 @@ class FileTreeScreen(SettingsPopup[FileChoice | None]):
             )
             if not self.replace:
                 yield Button(
-                    "Use folder", id="tree-folder", classes="tool-button", compact=True, flat=True
+                    "Use folder", id="tree-folder", classes="ghost-button", compact=True, flat=True
                 )
-            yield Button("Parent", id="tree-parent", classes="tool-button", compact=True, flat=True)
+            yield Button("Parent", id="tree-parent", classes="ghost-button", compact=True, flat=True)
 
     @on(Button.Pressed, "#tree-parent")
     def action_parent(self) -> None:
