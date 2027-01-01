@@ -37,6 +37,14 @@ class ThemePalette:
     selection_bg: str
     table_cursor_bg: str
     scrim: str
+    wave: tuple[str, str, str]
+    claude: str = "#D77757"
+    antigravity: tuple[str, ...] = (
+        "#F2922E", "#F37337", "#F1573B", "#E14F59",
+        "#DBB131", "#9DC345", "#7CC251", "#5EC187",
+        "#43AEAB", "#6BC7A3", "#64B6F7", "#47A8DC",
+        "#3D85FC", "#6579E1", "#776AC1", "#995DA8",
+    )
 
 
 THEME_PALETTES: tuple[ThemePalette, ...] = (
@@ -68,6 +76,7 @@ THEME_PALETTES: tuple[ThemePalette, ...] = (
         selection_bg="#362E22",
         table_cursor_bg="#252C3B",
         scrim="#05070Bbb",
+        wave=("#2855AC", "#328DE0", "#53D5D6"),
     ),
     ThemePalette(
         name="sumi-jade",
@@ -97,6 +106,7 @@ THEME_PALETTES: tuple[ThemePalette, ...] = (
         selection_bg="#1E3A36",
         table_cursor_bg="#1E3036",
         scrim="#04080Abb",
+        wave=("#225F87", "#249FAE", "#64DCC1"),
     ),
     ThemePalette(
         name="velvet-plum",
@@ -126,6 +136,7 @@ THEME_PALETTES: tuple[ThemePalette, ...] = (
         selection_bg="#3A2838",
         table_cursor_bg="#2D273D",
         scrim="#08060Cbb",
+        wave=("#534DAC", "#647FE0", "#7BD3E5"),
     ),
     ThemePalette(
         name="parchment",
@@ -155,6 +166,7 @@ THEME_PALETTES: tuple[ThemePalette, ...] = (
         selection_bg="#E8D4C2",
         table_cursor_bg="#E3DAC8",
         scrim="#221E1855",
+        wave=("#183F71", "#2375A7", "#32ACB1"),
     ),
 )
 

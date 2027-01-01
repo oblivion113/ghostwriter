@@ -140,6 +140,26 @@ async def test_per_tab_menu_renames_and_deletes_without_duplicate_and_confirms_n
 
 
 @pytest.mark.asyncio
+async def test_standalone_wave_stays_compact_and_follows_theme() -> None:
+    app = WellspringApp()
+    async with app.run_test(size=(180, 54)) as pilot:
+        icon = app.query_one("#session-mark")
+        wave = icon.render()
+        assert len(wave.plain.splitlines()) == 3
+        assert icon.size.width == 9
+        assert set(wave.plain) <= set(" ▀▄█\n")
+        app.theme = "sumi-jade"
+        await pilot.pause()
+        assert icon.render().plain == wave.plain
+        assert icon.render().spans != wave.spans
+        await pilot.resize_terminal(120, 40)
+        await pilot.pause()
+        assert icon.render().plain == wave.plain
+        assert icon.size.width == 9
+        assert app.query_one("#session-mode").region.y == app.query_one("#session-keys").region.y
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "caller, label", [("pi", "Pi CLI"), ("agy", "Antigravity CLI"), ("claude", "Claude Code")]
 )
@@ -152,15 +172,28 @@ async def test_cli_only_returns_active_tab_and_never_saves_temporary_tabs(
     app.store.save(Draft(text="standalone"))
     before = app.store.path.read_bytes()
     async with app.run_test(size=(180, 48)) as pilot:
+        await pilot.pause()
         banner = app.query_one("#session-banner")
         assert banner.display
         assert app.query_one("#session-name").render().plain == label
         assert "\n" not in app.query_one("#session-keys").render().plain
+        icon = app.query_one("#session-mark")
+        mark = icon.render()
         if caller == "agy":
-            mark = app.query_one("#session-mark").render()
+            assert icon.size.width == 8
             assert len(mark.plain.splitlines()) == 3
-            assert "◢" in mark.plain and "◣" in mark.plain
-            assert len({span.style for span in mark.spans}) >= 4
+            assert len({span.style for span in mark.spans}) >= 6
+        elif caller == "claude":
+            assert mark.plain.splitlines() == [" █▜███▜▌ ", "▀██████▛▘", " ▘▘   ▘▘ "]
+        else:
+            assert mark.plain == "▀▀█ \n█▀ █"
+
+        await pilot.resize_terminal(110, 35)
+        await pilot.pause()
+        assert icon.render().plain == mark.plain
+        assert len(mark.plain.splitlines()) <= icon.size.height
+        assert icon.region.right < app.query_one("#session-name").region.x
+        assert app.query_one("#session-mode").region.y == app.query_one("#session-keys").region.y
 
         await pilot.resize_terminal(100, 54)
         await pilot.pause()
