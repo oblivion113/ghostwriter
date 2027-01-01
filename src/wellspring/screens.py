@@ -500,7 +500,6 @@ class PromptTemplateScreen(SettingsPopup[PromptDecision | None]):
         self.directory = directory
         self._open_folder_callback = open_folder
         self.selected: PromptTemplate | Skill | None = None
-        self.preview: PromptTemplate | Skill | None = None
 
     def compose_body(self) -> ComposeResult:
         yield Label(
@@ -516,41 +515,44 @@ class PromptTemplateScreen(SettingsPopup[PromptDecision | None]):
             "No templates yet. Add a Markdown file in the prompt folder.",
             id="prompt-template-empty",
         )
-        with VerticalScroll(id="metadata-scroll", can_focus=False):
-            yield Static("", id="library-metadata", markup=False)
         with HorizontalScroll(classes="dialog-actions", can_focus=False):
-            for name, title, classes in (
-                ("insert", "Insert", "tool-button primary-action"),
-                ("expand", "Expand", "tool-button"),
-                ("open-folder", "Prompt folder", "tool-button"),
+            for name, title in (
+                ("insert", "Insert"),
+                ("expand", "Expand"),
+                ("open-folder", "Prompt folder"),
             ):
                 yield Button(
                     title,
                     id=f"prompt-template-{name}",
-                    classes=classes,
+                    classes="ghost-button",
                     compact=True,
                     flat=True,
                 )
 
     def on_resize(self, event: events.Resize) -> None:
-        self.set_class(event.size.height < 25, "library-short")
+        self.set_class(event.size.height < 32, "library-short")
 
     def on_mount(self) -> None:
         palette = get_palette(self.app.theme)
         first = None
         for prefix, items in (("skill", self.skills), ("prompt-template", self.templates)):
             options = self.query_one(f"#{prefix}-list", LibraryList)
-            options.add_options(Option(self._label(item, palette), id=item.name) for item in items)
+            entries: list[Option | None] = []
+            for item in items:
+                if entries:
+                    entries.append(None)
+                entries.append(Option(self._label(item, palette), id=item.name))
+            options.add_options(entries)
             options.display = bool(items)
             self.query_one(f"#{prefix}-empty").display = not items
-            if items and first is None:
-                first = options
-        self.set_class(bool(self.skills and self.templates), "both-sections")
+            if items:
+                options.styles.max_height = 3 * len(items) - 1
+                if first is None:
+                    first = options
         if first is not None:
             first.highlighted = 0
             first.focus()
         else:
-            self.query_one("#metadata-scroll").display = False
             self.query_one("#prompt-template-insert", Button).disabled = True
             self.query_one("#prompt-template-open-folder").focus()
 
@@ -580,34 +582,11 @@ class PromptTemplateScreen(SettingsPopup[PromptDecision | None]):
     def _item(self, options: OptionList, index: int) -> PromptTemplate | Skill:
         return (self.templates if options.id == "prompt-template-list" else self.skills)[index]
 
-    def _show_metadata(self, item: PromptTemplate | Skill) -> None:
-        if self.preview is item:
-            return
-        self.preview = item
-        palette = get_palette(self.app.theme)
-        panel = self.query_one("#metadata-scroll", VerticalScroll)
-        reference = item.token if isinstance(item, Skill) else item.reference
-        title = Text(" DETAILS   ")
-        title.append(
-            reference,
-            style=palette.success if isinstance(item, Skill) else palette.warning,
-        )
-        title.append(" ")
-        panel.border_title = title
-        text = Text(item.frontmatter or item.description)
-        text.highlight_regex(r"(?m)^[\w-]+:", style=f"bold {palette.secondary}")
-        if text:
-            text.append("\n")
-        text.append(str(item.path) if item.path else "", style=palette.muted)
-        self.query_one("#library-metadata", Static).update(text)
-        panel.scroll_home(animate=False)
-
     def _select(self, item: PromptTemplate | Skill) -> None:
         self.selected = item
         self.query_one("#prompt-template-insert", Button).disabled = (
             isinstance(item, Skill) and not item.user_invocable
         )
-        self._show_metadata(item)
 
     @on(events.DescendantFocus)
     def list_focused(self, event: events.DescendantFocus) -> None:
@@ -624,14 +603,6 @@ class PromptTemplateScreen(SettingsPopup[PromptDecision | None]):
     def highlighted(self, event: OptionList.OptionHighlighted) -> None:
         if event.option_list.highlighted == event.option_index:
             self._select(self._item(event.option_list, event.option_index))
-
-    @on(events.MouseMove)
-    def hovered(self, event: events.MouseMove) -> None:
-        index = event.style.meta.get("option")
-        if isinstance(event.widget, LibraryList) and isinstance(index, int):
-            self._show_metadata(self._item(event.widget, index))
-        elif isinstance(event.widget, Button) and self.selected:
-            self._show_metadata(self.selected)
 
     @on(OptionList.OptionSelected)
     def selected_option(self, event: OptionList.OptionSelected) -> None:

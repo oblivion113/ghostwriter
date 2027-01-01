@@ -230,6 +230,9 @@ async def test_image_attachments_report_unsupported_preview_when_selected(tmp_pa
         editor = app.query_one("#prompt-editor")
         before_text = editor.text
         table = app.query_one("#attachments")
+        assert table.region.y > app.query_one("#attachments-header").region.bottom
+        assert not table.render_line(1).text.strip()
+        assert "second.jpg" in table.render_line(2).text
         table.focus()
         await pilot.press("down")
         await pilot.pause()
@@ -527,6 +530,8 @@ async def test_prompt_picker_inserts_and_expands_without_changing_slash_completi
             for name in ("insert", "expand", "open-folder")
         ]
         assert len({button.region.y for button in actions}) == 1
+        assert all(button.styles.background.is_transparent for button in actions)
+        assert options.virtual_size.height == 5
         assert not screen.query("#prompt-template-replace")
         assert not screen.query("#prompt-template-refresh")
 
@@ -1036,6 +1041,11 @@ async def test_all_surfaces_and_buttons_stay_consistent_across_themes(tmp_path: 
                 assert app.screen.styles.background.hex == palette.canvas.upper()
                 assert editor.styles.background.hex == palette.surface.upper()
             assert editor.styles.color.hex == palette.ink.upper()
+            placeholder = editor.get_component_styles("text-area--placeholder")
+            assert placeholder.color.hex == palette.muted.upper()
+            assert app.query_one(".draft-tab").styles.color == editor.styles.color
+            for title in app.query(".section-title"):
+                assert title.styles.color.hex == app.theme_variables["primary"]
             assert deliver.styles.background.hex == palette.primary.upper()
             assert deliver.styles.color.hex == palette.primary_fg.upper()
             assert select_all.styles.background == deliver.styles.background
@@ -1067,6 +1077,9 @@ async def test_workspace_labels_and_hints_follow_the_layout() -> None:
         assert path.region.y == app.query_one("#browse-files").region.y == reset.region.y
         assert reset.region.width > 3
         assert not app.query_one("#attachments").show_header
+        for selector in ("#attachments", "#preview-message", "#text-preview"):
+            assert not app.query_one(selector).styles.border_left[0]
+        assert not app.query_one("#files-panel").styles.border_top[0]
 
         progress = app.query_one("#progress")
         keys = app.query_one("#session-keys")

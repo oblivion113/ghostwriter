@@ -36,7 +36,9 @@ async def test_tabs_reflow_preserving_title_text_selection_and_undo() -> None:
         await pilot.pause()
         assert app.screen.has_class("stacked")
         assert not app.query_one("#session-banner").display
-        assert app.query_one("#draft-tabs").region.bottom <= editor.region.y
+        tabs = app.query_one("#draft-tabs").region
+        assert tabs.y == app.query_one("#prompt-header").region.bottom + 1
+        assert tabs.bottom <= editor.region.y
         assert app.query_one("#draft-tab-item-2", DraftTabItem).size.width >= 14
         assert app.query_one("#draft-tab-2", Button).label.plain == "2  two"
         assert app.query_one("#new-draft").region.right <= editor.region.right

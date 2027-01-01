@@ -124,7 +124,7 @@ async def test_tree_navigation_select_folder_and_replace(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_library_settings_project_global_and_hover(tmp_path, monkeypatch):
+async def test_library_settings_project_global_and_invocation(tmp_path, monkeypatch):
     project = tmp_path / "project"
     global_dir = tmp_path / "shared"
     linked = tmp_path / "links"
@@ -160,9 +160,6 @@ async def test_library_settings_project_global_and_hover(tmp_path, monkeypatch):
         assert app.screen.templates[0].name == "one"
         skills = app.screen.query_one("#skill-list")
         assert "User only" in skills.options[0].prompt.plain
-        await pilot.hover("#skill-list", offset=(3, 2))
-        await pilot.pause()
-        assert "license: MIT" in str(app.screen.query_one("#library-metadata").content)
         skills.focus()
         skills.highlighted = 2
         await pilot.press("enter")
@@ -189,37 +186,43 @@ async def test_library_crosses_sections_and_click_only_selects(tmp_path, monkeyp
         screen = app.screen
         skills = screen.query_one("#skill-list")
         templates = screen.query_one("#prompt-template-list")
-        details = screen.query_one("#metadata-scroll")
-        assert skills.region.y < templates.region.y < details.region.y
+        assert not screen.query("#metadata-scroll, #library-metadata")
+        assert skills.region.y > screen.query_one("#skills-title").region.bottom
+        assert templates.region.y > screen.query_one("#prompts-title").region.bottom
+        assert skills.region.y < templates.region.y < screen.query_one(".dialog-actions").region.y
+        assert skills.virtual_size.height == 5
+        assert skills.background_colors == templates.background_colors
         assert app.focused is skills and skills.highlighted == 0
         assert templates.highlighted is None
         assert templates.size.height == 2
         await pilot.press("down", "down")
         assert app.focused is templates and templates.highlighted == 0
+        assert skills.background_colors == templates.background_colors
         assert skills.highlighted is None
-        assert "/prompt:one" in str(details.border_title)
+        assert screen.selected is screen.templates[0]
         await pilot.press("up")
         assert app.focused is skills and skills.highlighted == 1
-        assert "/skill:last" in str(details.border_title)
+        assert screen.selected is screen.skills[1]
         await pilot.press("right", "left")
         assert app.focused is skills and skills.highlighted == 0
         await pilot.press("tab")
         assert app.focused is templates
-        await pilot.click(skills, offset=(3, 2))
+        await pilot.click(skills, offset=(3, 3))
         await pilot.pause()
         assert app.screen is screen and app.focused is skills
         assert skills.highlighted == 1 and templates.highlighted is None
-        assert "/skill:last" in str(details.border_title)
+        assert screen.selected is screen.skills[1]
         assert app.default_screen.query_one("#prompt-editor").text == "Keep this"
         await pilot.click(templates, offset=(3, 0))
         await pilot.pause()
         assert app.screen is screen and app.focused is templates
-        assert "/prompt:one" in str(details.border_title)
-        await pilot.resize_terminal(52, 18)
-        await pilot.pause()
-        assert skills.size.height >= 2
+        assert screen.selected is screen.templates[0]
         insert = screen.query_one("#prompt-template-insert")
-        assert insert.region.bottom <= screen.query_one(".settings-dialog").content_region.bottom
+        for width, height in ((105, 26), (52, 18)):
+            await pilot.resize_terminal(width, height)
+            await pilot.pause()
+            assert skills.size.height >= 2 and templates.size.height >= 2
+            assert insert.region.bottom <= screen.query_one(".settings-dialog").content_region.bottom
         await pilot.click("#prompt-template-insert")
         await pilot.pause()
         assert app.query_one("#prompt-editor").text == "/prompt:one Keep this"

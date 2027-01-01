@@ -543,7 +543,7 @@ class WellspringApp(App[None]):
     def _update_attachments_title(self) -> None:
         palette = get_palette(self.theme)
         count = len(self.draft.attachments)
-        title = Text("ATTACHMENTS", style=Style(bold=True, color=palette.muted))
+        title = Text("ATTACHMENTS")
         if count:
             title.append("  ")
             title.append(
@@ -771,7 +771,12 @@ class WellspringApp(App[None]):
         self._attachment_counts = counts
         table.clear()
         for row, attachment in enumerate(self.draft.attachments):
-            table.add_row(attachment.display_path, f"×{counts.get(attachment.id, 0)}", key=attachment.id)
+            table.add_row(
+                attachment.display_path,
+                f"×{counts.get(attachment.id, 0)}",
+                key=attachment.id,
+                height=2 if row + 1 < len(self.draft.attachments) else 1,
+            )
             if attachment.id == self.selected_attachment_id:
                 table.move_cursor(row=row, animate=False)
         self._update_attachments_title()

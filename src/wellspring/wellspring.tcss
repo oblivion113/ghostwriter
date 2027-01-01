@@ -24,6 +24,10 @@ Screen {
 }
 
 #prompt-header {
+    margin-bottom: 1;
+}
+
+.roomy #prompt-header {
     margin-bottom: 0;
 }
 
@@ -68,6 +72,7 @@ Screen {
     width: 1fr;
     min-width: 4;
     height: 1fr;
+    color: $ws-ink;
     margin-right: 0;
     padding: 0;
     content-align: left middle;
@@ -105,11 +110,8 @@ Screen {
     height: auto;
 }
 
-.draft-tab-item.current,
-.draft-tab-item.current .draft-tab,
-.draft-tab-item.current .tab-menu-btn {
+.draft-tab-item.current {
     background: $ws-badge-bg;
-    color: $ws-badge-fg;
 }
 
 .draft-tab-item.current .draft-tab {
@@ -129,7 +131,6 @@ Screen {
     height: 1;
     margin-right: 0;
     padding: 0;
-    color: $primary;
 }
 
 #draft-tabs #new-draft:disabled {
@@ -192,9 +193,8 @@ TabOptions {
 /* Session banner (wide left-right layout only) */
 
 #session-banner {
-    height: 4;
+    height: 3;
     margin: 0 1;
-    border-top: solid $ws-hairline;
     color: $ws-muted;
 }
 
@@ -230,13 +230,12 @@ TabOptions {
 }
 
 .tall-banner #session-banner {
-    height: 6;
+    height: 5;
     padding: 1 0;
 }
 
 .compact-banner #session-banner {
     height: 1;
-    border-top: none;
 }
 
 .compact-banner #session-mark,
@@ -308,7 +307,7 @@ Screen.stacked #session-banner {
 }
 
 .section-title {
-    color: $ws-muted;
+    color: $primary;
     text-style: bold;
     height: 1;
 }
@@ -322,7 +321,6 @@ Screen.stacked #session-banner {
 #prompt-editor {
     height: 1fr;
     border: none;
-    border-left: heavy $ws-border;
     background: $ws-workspace;
     color: $ws-ink;
     overflow-x: hidden;
@@ -334,13 +332,10 @@ Screen.stacked #session-banner {
     padding: 0 1;
 }
 
-#prompt-editor:focus {
-    border-left: heavy $primary;
-}
-
-.roomy #prompt-editor,
-.roomy #prompt-editor:focus {
-    border-left: none;
+TextArea .text-area--placeholder,
+Input > .input--placeholder {
+    color: $ws-muted;
+    text-style: none;
 }
 
 PromptTextArea .prompt-attachment {
@@ -508,8 +503,6 @@ PromptTextArea .prompt-template {
 
 #files-panel {
     margin-top: 1;
-    padding-top: 0;
-    border-top: solid $ws-hairline;
     height: auto;
 }
 
@@ -518,16 +511,8 @@ PromptTextArea .prompt-template {
     align-vertical: middle;
 }
 
-.short #actions {
-    margin-top: 0;
-}
-
-.short #files-panel {
-    margin-top: 0;
-    padding-top: 0;
-    border-top: none;
-}
-
+.short #actions,
+.short #files-panel,
 .short #folder-row {
     margin-top: 0;
 }
@@ -536,9 +521,8 @@ PromptTextArea .prompt-template {
 
 #attachments {
     height: 9;
-    margin-top: 0;
+    margin-top: 1;
     border: none;
-    border-left: solid $ws-border;
     background: $ws-workspace;
     color: $ws-ink;
     overflow-x: hidden;
@@ -547,7 +531,6 @@ PromptTextArea .prompt-template {
 }
 
 #attachments:focus {
-    border-left: solid $secondary;
     background-tint: 0%;
 }
 
@@ -568,7 +551,7 @@ PromptTextArea .prompt-template {
 }
 
 #preview-header {
-    margin-bottom: 0;
+    margin-bottom: 1;
 }
 
 #preview-path {
@@ -587,7 +570,6 @@ PromptTextArea .prompt-template {
     min-height: 10;
     width: 1fr;
     border: none;
-    border-left: solid $ws-border;
     background: $ws-workspace;
     scrollbar-size: 1 1;
 }
@@ -601,10 +583,6 @@ PromptTextArea .prompt-template {
 #text-preview {
     color: $ws-ink;
     padding: 0 1;
-}
-
-#text-preview:focus {
-    border-left: solid $primary;
 }
 
 /* Inputs, Selects, and Checkboxes in dialogs */
@@ -860,12 +838,18 @@ SettingsPopup.wellspring-suspended .settings-dialog {
 
 /* Skills & Prompts library */
 
+#skills-title,
+PromptTemplateScreen.library-short #prompts-title {
+    margin-bottom: 1;
+}
+
 #prompt-template-list,
 #skill-list {
     height: 1fr;
     text-wrap: nowrap;
     text-overflow: ellipsis;
-    background: $ws-surface;
+    background: $ws-panel;
+    background-tint: 0%;
     scrollbar-size-vertical: 1;
 }
 
@@ -879,13 +863,13 @@ PromptTemplateScreen.library-short .dialog-actions {
     margin: 0;
 }
 
-PromptTemplateScreen.both-sections #prompt-template-list {
-    height: auto;
-    max-height: 26%;
-}
-
 LibraryList > .option-list--option {
     padding: 0 1;
+}
+
+LibraryList > .option-list--separator {
+    color: $ws-panel;
+    background: $ws-panel;
 }
 
 LibraryList:focus > .option-list--option-highlighted,
@@ -900,6 +884,7 @@ LibraryList > .option-list--option-hover {
 }
 
 #prompts-title {
+    margin: 1 0;
     color: $warning;
 }
 
@@ -913,20 +898,10 @@ LibraryList > .option-list--option-hover {
     color: $ws-muted;
 }
 
-#metadata-scroll {
-    height: 24%;
-    min-height: 4;
-    max-height: 11;
-    border-top: solid $ws-border;
-    border-title-color: $primary;
-    border-title-style: bold;
-    background: $ws-surface;
-    padding: 0 1;
-    scrollbar-size-vertical: 1;
-}
-
-#library-metadata {
-    height: auto;
+PromptTemplateScreen .dialog-actions Button:hover,
+PromptTemplateScreen .dialog-actions Button:focus {
+    background: transparent;
+    color: $primary;
 }
 
 SettingsPopup .dialog-actions {
