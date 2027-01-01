@@ -44,6 +44,12 @@ Type `/` anywhere in the draft to insert a template or skill. If you have a temp
 
 For long drafts, drag to select text or press `F9` to select a paragraph. **Copy**, **Rewrite**, and **Delete** act on the selection. With nothing selected, **Copy** and **Rewrite** use the whole draft.
 
+### Working on several drafts
+
+Click **+** or press `Ctrl+N` to start a draft (up to 9 tabs). Use the **…** button on any tab (or `Ctrl+T` for the active tab) to rename or delete it. By default, the first line is its title. Click a tab or press `Ctrl+PageUp` / `Ctrl+PageDown` to switch.
+
+Standalone Wellspring reopens your tabs and their attachments. When you open Wellspring from a CLI, the tabs are temporary. `Ctrl+Enter` returns only the active draft and closes all tabs. Copy any other versions you want to keep before leaving.
+
 ### Optional translation and dictation cleanup
 
 Set up **Settings → Configure rewrite API**, then press `F4` to translate text, tidy dictation, or do both. Review the result before accepting it. Press `Escape` to keep the original.

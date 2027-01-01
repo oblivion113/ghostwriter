@@ -4,7 +4,7 @@ import asyncio
 import re
 import time
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Literal
@@ -31,7 +31,7 @@ from textual.widgets import (
     TextArea,
 )
 from textual.widgets.option_list import Option
-from textual.widgets.text_area import Selection
+from textual.widgets.text_area import EditHistory, Selection
 from textual.worker import get_current_worker
 
 from .clipboard import copy_to_system_clipboard
@@ -52,6 +52,14 @@ from .config import (
     open_config_file,
     open_desktop_path,
 )
+from .draft_tabs import (
+    MAX_DRAFT_TABS,
+    DraftTab,
+    DraftTabs,
+    TabChoice,
+    TabMenuButton,
+    TabOptions,
+)
 from .editor_session import EditorSession
 from .file_screens import FileChoice, FileTreeScreen, FolderInput
 from .files import (
@@ -66,7 +74,7 @@ from .files import (
 from .image_preview import PreviewPanel
 from .integration_screens import IntegrationsScreen
 from .integrations import HarnessIntegration, default_integrations, detect_integrations
-from .layout import uses_stacked_layout
+from .layout import SessionBanner, uses_stacked_layout
 from .model import (
     Attachment,
     Draft,
@@ -93,7 +101,7 @@ from .rewrite.screens import RewriteConfigScreen, RewriteReviewScreen
 from .rewrite.settings import ApiSettingsScreen
 from .settings_screens import KeymapScreen, SettingsMenu
 from .skills import Skill, discover_local_skills
-from .storage import DraftStore, clear_legacy_image_cache
+from .storage import DraftStore, DraftWorkspace, clear_legacy_image_cache
 from .themes import (
     THEME_PALETTES,
     UI_THEMES,
@@ -114,6 +122,11 @@ SYSTEM_COMPLETION_WORKER_GROUP = "system-file-completion"
 FILE_INDEX_WORKER_GROUP = "file-index-build"
 MIN_SIDE_PANE_WIDTH = 30
 WIDTH_HANDLE_SIZE = 1
+MIN_TABS_WIDTH = 16
+MAX_TABS_WIDTH = 42
+MIN_WRITING_WIDTH = 30
+MIN_ATTACHMENTS_HEIGHT = 3
+MIN_PREVIEW_CHROME = 10
 EMPTY_PREVIEW_TEXT = "No attachment selected\nType @ or press Ctrl+O to attach files"
 IDLE_PROMPT_HINT = "@ files  ·  / skills & prompts  ·  F4 rewrite"
 
@@ -159,7 +172,9 @@ class DragHandle(Static):
         self._dragging = False
 
     def render(self) -> str:
-        horizontal = self.id == "height-handle" or self.screen.has_class("stacked")
+        horizontal = self.id == "attachments-handle" or (
+            self.id == "width-handle" and self.screen.has_class("stacked")
+        )
         if horizontal:
             return "─" * self.size.width
         return "\n".join("│" for _ in range(self.size.height))
@@ -189,21 +204,33 @@ class DragHandle(Static):
 
 
 class PromptPane(Vertical):
-    """Size the prompt against the pane Textual actually laid out."""
+    """Adjust responsive prompt chrome against the pane Textual actually laid out."""
 
     def __init__(self) -> None:
         super().__init__(id="editor-pane")
-        self.prompt_split = 1.0
+        self.tabs_width: int | None = None
 
     def on_resize(self, event: Resize) -> None:
         self.resize_prompt(event.size.height)
 
     def resize_prompt(self, height: int) -> None:
-        prompt = self.query_one("#prompt-region", Vertical)
         self.set_class(height < 18, "short")
         self.set_class(self.size.width < 72, "narrow")
-        reserved = 5 if height < 18 else 8
-        prompt.styles.height = max(3, min(int(height * self.prompt_split), height - reserved))
+        self.query_one("#prompts", Button).label = (
+            "Library" if self.size.width < 64 else "Skills & Prompts"
+        )
+        roomy = not self.screen.has_class("stacked") and self.size.width >= 76 and height >= 18
+        self.set_class(roomy, "roomy")
+        self.sync_tabs_width(roomy)
+
+    def sync_tabs_width(self, roomy: bool) -> None:
+        tabs = self.query_one("#draft-tabs", DraftTabs)
+        if not roomy or self.tabs_width is None:
+            tabs.styles.width = None
+            return
+        region_width = self.query_one("#prompt-region").size.width or self.size.width
+        max_width = max(MIN_TABS_WIDTH, min(MAX_TABS_WIDTH, region_width - MIN_WRITING_WIDTH))
+        tabs.styles.width = max(MIN_TABS_WIDTH, min(max_width, self.tabs_width))
 
 
 class PromptTextArea(TextArea):
@@ -264,7 +291,7 @@ class PromptTextArea(TextArea):
         self._template_style: Style | None = None
 
     def apply_palette(self, palette: ThemePalette) -> None:
-        theme = build_text_area_theme(palette)
+        theme = build_text_area_theme(palette, workspace=True)
         self.register_theme(theme)
         self.theme = theme.name
         self._style_cache_theme = None
@@ -323,6 +350,13 @@ class PromptTextArea(TextArea):
             event.prevent_default()
 
 
+@dataclass
+class DraftView:
+    history: EditHistory
+    selection: Selection
+    attachment_id: str | None
+
+
 class WellspringApp(App[None]):
     TITLE = ""
     SUB_TITLE = ""
@@ -335,6 +369,10 @@ class WellspringApp(App[None]):
         Binding("ctrl+enter", "deliver", "Return (Ctrl+G) or copy prompt", priority=True),
         Binding("f1", "help", "Help"),
         Binding("f5", "copy_prompt", "Copy selection or prompt (formatted)"),
+        Binding("ctrl+n", "new_draft", "New draft"),
+        Binding("ctrl+t", "tab_options", "Rename or delete draft"),
+        Binding("ctrl+pageup", "cycle_draft(-1)", "Previous draft", priority=True),
+        Binding("ctrl+pagedown", "cycle_draft(1)", "Next draft", priority=True),
         Binding("ctrl+o", "choose_file", "File tree"),
         Binding("ctrl+g", "edit_folder", "Edit Files folder"),
         Binding("ctrl+b", "prompts", "Skills & Prompts"),
@@ -371,7 +409,8 @@ class WellspringApp(App[None]):
         )
         self.store = DraftStore()
         self.config_store = config_store or ConfigStore()
-        self.draft = self._load_initial_draft()
+        self.workspace = self._load_workspace()
+        self._draft_views: dict[str, DraftView] = {}
         self.config = self.config_store.load()
         self.theme = self.config.ui.theme
         self.integrations = (
@@ -403,23 +442,35 @@ class WellspringApp(App[None]):
         self._attachment_counts: dict[str, int] = {}
         self._status_override: str = ""
         self._stacked = False
-        self._horizontal_split = 0.72
-        self._vertical_split = 0.56
+        self._horizontal_split = 0.64
+        self._vertical_split = 0.55
+        self._attachments_height: int | None = None
 
-    def _load_initial_draft(self) -> Draft:
+    @property
+    def draft(self) -> Draft:
+        return self.workspace.drafts[self.workspace.active]
+
+    @draft.setter
+    def draft(self, draft: Draft) -> None:
+        self.workspace.drafts[self.workspace.active] = draft
+
+    def _load_workspace(self) -> DraftWorkspace:
         if self.edit_path is None:
-            return self.store.load()
+            return self.store.load_workspace()
         try:
             content = self.edit_path.read_text(encoding="utf-8")
         except OSError:
             content = ""
-        return Draft(text=content)
+        return DraftWorkspace([Draft(text=content)])
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
         if action in {
             "deliver",
             "copy_prompt",
             "choose_file",
+            "new_draft",
+            "cycle_draft",
+            "tab_options",
             "refresh_workspace",
             "help",
             "prompts",
@@ -519,16 +570,18 @@ class WellspringApp(App[None]):
                         markup=False,
                     )
                 with Vertical(id="prompt-region"):
-                    yield PromptTextArea(
-                        self.draft.text,
-                        id="prompt-editor",
-                        soft_wrap=True,
-                        tab_behavior="indent",
-                        show_line_numbers=False,
-                        placeholder="Write your prompt… type @ for files or / for Skills and Prompts",
-                    )
-                    yield OptionList(id="prompt-completions", markup=False, compact=True)
-                yield DragHandle(id="height-handle")
+                    yield DraftTabs(self.workspace)
+                    yield DragHandle(id="tabs-handle")
+                    with Vertical(id="writing-area"):
+                        yield PromptTextArea(
+                            self.draft.text,
+                            id="prompt-editor",
+                            soft_wrap=True,
+                            tab_behavior="indent",
+                            show_line_numbers=False,
+                            placeholder="Write your prompt…",
+                        )
+                        yield OptionList(id="prompt-completions", markup=False, compact=True)
                 with HorizontalScroll(id="actions", can_focus=False):
                     yield Button(
                         "All",
@@ -635,6 +688,7 @@ class WellspringApp(App[None]):
                         tooltip="Refresh Skills, Prompts, and file index (Ctrl+R)",
                     )
                 yield DataTable(id="attachments", cursor_type="row")
+                yield DragHandle(id="attachments-handle")
                 with Horizontal(id="attachment-actions"):
                     yield Button(
                         "Insert",
@@ -671,6 +725,8 @@ class WellspringApp(App[None]):
                     soft_wrap=False,
                     show_line_numbers=False,
                 )
+
+        yield SessionBanner(self.editor_session.caller if self.editor_session else None)
 
     def on_resize(self, event: Resize) -> None:
         self._apply_split(event.size)
@@ -712,8 +768,7 @@ class WellspringApp(App[None]):
 
     async def on_unmount(self) -> None:
         self._capture_text()
-        if self.edit_path is None:
-            self.store.save(self.draft)
+        self._persist_draft()
         if self._shared_http_client is not None:
             await self._shared_http_client.aclose()
             self._shared_http_client = None
@@ -722,7 +777,8 @@ class WellspringApp(App[None]):
         if self._prompt_editor is not None:
             self._prompt_editor.apply_palette(palette)
         preview = self.query_one("#text-preview", TextArea)
-        preview_theme = build_text_area_theme(palette)
+        self.query_one(SessionBanner).apply_palette(palette)
+        preview_theme = build_text_area_theme(palette, workspace=True)
         preview.register_theme(preview_theme)
         preview.theme = preview_theme.name
         self._display_folder()
@@ -764,7 +820,83 @@ class WellspringApp(App[None]):
 
     def _persist_draft(self) -> None:
         if self.edit_path is None:
-            self.store.save(self.draft)
+            self.store.save_workspace(self.workspace)
+
+    def action_new_draft(self) -> None:
+        self._open_draft(Draft())
+
+    def _open_draft(self, draft: Draft) -> None:
+        if len(self.workspace.drafts) >= MAX_DRAFT_TABS:
+            self.notify(f"Maximum of {MAX_DRAFT_TABS} draft tabs reached", severity="warning")
+            return
+        self.workspace.drafts.append(draft)
+        self._switch_draft(len(self.workspace.drafts) - 1)
+
+    def action_cycle_draft(self, step: int) -> None:
+        self._switch_draft((self.workspace.active + step) % len(self.workspace.drafts))
+
+    def action_tab_options(self, index: int | None = None) -> None:
+        target = self.workspace.active if index is None else index
+        if not (0 <= target < len(self.workspace.drafts)):
+            return
+        self._capture_text()
+        self.screen.set_focus(self._prompt_editor)
+        self.push_screen(
+            TabOptions(self.workspace.drafts[target], target + 1),
+            partial(self._apply_tab_choice, target),
+        )
+
+    def _apply_tab_choice(self, index: int, choice: TabChoice | None) -> None:
+        if choice is None or not (0 <= index < len(self.workspace.drafts)):
+            return
+        if choice.action == "close":
+            if index == self.workspace.active:
+                self._switch_draft(index, close=True)
+            else:
+                removed = self.workspace.drafts.pop(index)
+                self._draft_views.pop(removed.id, None)
+                if index < self.workspace.active:
+                    self.workspace.active -= 1
+                self.query_one(DraftTabs).sync()
+                self._persist_draft()
+        else:
+            self.workspace.drafts[index].title = choice.title
+            self.query_one(DraftTabs).sync()
+            self._persist_draft()
+
+    def _switch_draft(self, index: int, *, close: bool = False) -> None:
+        editor = self.query_one(PromptTextArea)
+        editor.focus()
+        if not close and index == self.workspace.active:
+            return
+        drafts = self.workspace.drafts
+        if close:
+            drafts.pop(index)
+            if not drafts:
+                drafts.append(Draft())
+            index = min(index, len(drafts) - 1)
+        else:
+            self._capture_text()
+            self._draft_views[self.draft.id] = DraftView(
+                editor.history, editor.selection, self.selected_attachment_id
+            )
+        self._cancel_system_completion_search()
+        self._hide_completions()
+        self._reset_attachment_preview()
+        self.workspace.active = index
+        view = self._draft_views.pop(self.draft.id, None)
+        # load_text clears its history; leave the outgoing tab's undo stack intact.
+        editor.history = replace(editor.history)
+        editor.load_text(self.draft.text)
+        if view:
+            editor.history = view.history
+            editor.selection = view.selection
+        self.selected_attachment_id = view.attachment_id if view else None
+        self._refresh_attachment_markers()
+        if not self._reconcile_attachments(editor.text):
+            self._refresh_attachment_table()
+        self.query_one(DraftTabs).sync()
+        self._persist_draft()
 
     async def _clear_legacy_image_cache(self) -> None:
         await asyncio.to_thread(clear_legacy_image_cache)
@@ -919,9 +1051,11 @@ class WellspringApp(App[None]):
         counts = count_attachment_references(text, self.draft.attachments)
         self._attachment_counts = counts
         table.clear()
-        for attachment in self.draft.attachments:
+        for row, attachment in enumerate(self.draft.attachments):
             count = counts.get(attachment.id, 0)
             table.add_row(attachment.display_path, f"×{count}", key=attachment.id)
+            if attachment.id == self.selected_attachment_id:
+                table.move_cursor(row=row, animate=False)
         self._update_attachments_title()
         self._refresh_progress()
 
@@ -1656,6 +1790,8 @@ class WellspringApp(App[None]):
     def _apply_split(self, viewport: Size) -> None:
         workspace = self.query_one("#workspace", Horizontal)
         editor = self.query_one(PromptPane)
+        self.default_screen.set_class(viewport.height < 24, "compact-banner")
+        self.default_screen.set_class(viewport.height >= 48, "tall-banner")
         stacked = uses_stacked_layout(viewport)
         if stacked != self._stacked:
             self._stacked = stacked
@@ -1663,6 +1799,7 @@ class WellspringApp(App[None]):
         if stacked:
             editor.styles.width = "1fr"
             editor.styles.height = f"{self._vertical_split * 100:.1f}%"
+            self._sync_attachments_height()
             return
 
         # Resize events report the new viewport before the workspace is laid out.
@@ -1671,6 +1808,18 @@ class WellspringApp(App[None]):
         maximum_width = available_width - MIN_SIDE_PANE_WIDTH - WIDTH_HANDLE_SIZE
         editor.styles.width = min(desired_width, maximum_width)
         editor.styles.height = "1fr"
+        self._sync_attachments_height()
+
+    def _sync_attachments_height(self) -> None:
+        attachments = self.query_one("#attachments", DataTable)
+        if self._attachments_height is None:
+            attachments.styles.height = None
+            return
+        side_height = self.query_one("#side-pane").size.height or self.size.height
+        max_height = max(MIN_ATTACHMENTS_HEIGHT, side_height - MIN_PREVIEW_CHROME)
+        attachments.styles.height = max(
+            MIN_ATTACHMENTS_HEIGHT, min(max_height, self._attachments_height)
+        )
 
     def _editing_scope(self) -> Draft:
         """Never give a partial operation attachments from outside the selection."""
@@ -1757,6 +1906,7 @@ class WellspringApp(App[None]):
             self.notify(str(error), severity="warning")
             return
         scope = self._editing_scope()
+        original_draft = self.draft
         original = self.draft.text
         if not scope.text.strip():
             self.notify("The selected text or draft is empty", severity="warning")
@@ -1824,7 +1974,7 @@ class WellspringApp(App[None]):
                         self.notify(str(error), severity="error")
                         candidate = decision.text
                         continue
-                    if editor.text != original:
+                    if self.draft is not original_draft or editor.text != original:
                         self.notify(
                             "Draft changed during rewrite. No edits applied.", severity="warning"
                         )
@@ -1904,12 +2054,26 @@ class WellspringApp(App[None]):
     @on(DragHandle.Dragged)
     def divider_dragged(self, event: DragHandle.Dragged) -> None:
         workspace = self.query_one("#workspace", Horizontal)
-        if event.handle.id == "height-handle":
+        if event.handle.id == "tabs-handle":
             editor = self.query_one(PromptPane)
-            available = max(1, editor.size.height)
-            position = event.screen_y - editor.region.y - 1
-            editor.prompt_split = min(0.97, max(0.25, position / available))
-            editor.resize_prompt(available)
+            if not editor.has_class("roomy"):
+                return
+            prompt_region = self.query_one("#prompt-region")
+            max_width = max(
+                MIN_TABS_WIDTH,
+                min(MAX_TABS_WIDTH, prompt_region.size.width - MIN_WRITING_WIDTH),
+            )
+            desired = round(event.screen_x - prompt_region.region.x)
+            editor.tabs_width = max(MIN_TABS_WIDTH, min(max_width, desired))
+            editor.sync_tabs_width(True)
+            return
+        if event.handle.id == "attachments-handle":
+            attachments = self.query_one("#attachments", DataTable)
+            side_pane = self.query_one("#side-pane")
+            max_height = max(MIN_ATTACHMENTS_HEIGHT, side_pane.size.height - MIN_PREVIEW_CHROME)
+            desired = round(event.screen_y - attachments.region.y)
+            self._attachments_height = max(MIN_ATTACHMENTS_HEIGHT, min(max_height, desired))
+            attachments.styles.height = self._attachments_height
             return
         if self._stacked:
             position = event.screen_y - workspace.region.y
@@ -1921,6 +2085,10 @@ class WellspringApp(App[None]):
 
     @on(TextArea.Changed, "#prompt-editor")
     def prompt_changed(self, event: TextArea.Changed) -> None:
+        if not self.draft.title:
+            tabs = self.query("DraftTab.current")
+            if tabs:
+                tabs.first(DraftTab).set_caption("", event.text_area.document.get_line(0))
         if self.draft.attachments:
             lines = event.text_area.document.lines
             if not self._reconcile_attachments_lines(lines):
@@ -1949,7 +2117,15 @@ class WellspringApp(App[None]):
 
     @on(Button.Pressed)
     def button_pressed(self, event: Button.Pressed) -> None:
+        if isinstance(event.button, DraftTab):
+            self._switch_draft(event.button.index)
+            return
+        if isinstance(event.button, TabMenuButton):
+            self.action_tab_options(event.button.index)
+            return
         match event.button.id:
+            case "new-draft":
+                self.action_new_draft()
             case "settings-menu":
                 self.action_settings()
             case "browse-files":

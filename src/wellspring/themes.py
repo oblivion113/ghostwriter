@@ -43,7 +43,7 @@ THEME_PALETTES: tuple[ThemePalette, ...] = (
     ThemePalette(
         name="obsidian-ink",
         label="Obsidian Ink",
-        description="Warm obsidian paper & brushed brass · Default dark",
+        description="Terminal background & brushed brass · Default dark",
         dark=True,
         canvas="#0E1014",
         surface="#151820",
@@ -194,8 +194,12 @@ def build_textual_theme(palette: ThemePalette) -> Theme:
         panel=palette.panel,
         boost=palette.panel_hover,
         dark=palette.dark,
+        ansi=palette.name == DEFAULT_THEME,
         variables={
-            "ws-canvas": palette.canvas,
+            "ansi-background": "ansi_default",
+            "ansi-foreground": "ansi_default",
+            "ws-canvas": "ansi_default" if palette.name == DEFAULT_THEME else palette.canvas,
+            "ws-workspace": "ansi_default" if palette.name == DEFAULT_THEME else palette.surface,
             "ws-surface": palette.surface,
             "ws-panel": palette.panel,
             "ws-panel-hover": palette.panel_hover,
@@ -236,13 +240,14 @@ def build_textual_theme(palette: ThemePalette) -> Theme:
     )
 
 
-def build_text_area_theme(palette: ThemePalette) -> TextAreaTheme:
+def build_text_area_theme(palette: ThemePalette, *, workspace: bool = False) -> TextAreaTheme:
     from rich.style import Style
     from textual.widgets.text_area import TextAreaTheme
 
+    native = workspace and palette.name == DEFAULT_THEME
     return TextAreaTheme(
         f"ws-{palette.name}",
-        base_style=Style(color=palette.ink, bgcolor=palette.surface),
+        base_style=Style(color=palette.ink, bgcolor="default" if native else palette.surface),
         cursor_style=Style(color=palette.primary_fg, bgcolor=palette.primary),
         cursor_line_style=Style(bgcolor=palette.cursor_line),
         selection_style=Style(color=palette.ink, bgcolor=palette.selection_bg),

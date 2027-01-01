@@ -51,10 +51,226 @@ Screen {
     min-height: 3;
 }
 
+/* Draft tabs */
+
+#draft-tabs {
+    layout: horizontal;
+    height: 1;
+    overflow: auto hidden;
+    scrollbar-size-horizontal: 0;
+    scrollbar-size-vertical: 1;
+}
+
+.draft-tab-item {
+    width: 16;
+    height: 1;
+    margin-right: 1;
+    background: $ws-surface;
+}
+
+.draft-tab-item .draft-tab {
+    width: 1fr;
+    min-width: 4;
+    height: 1fr;
+    margin-right: 0;
+    padding: 0;
+    content-align: left middle;
+    text-align: left;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+.draft-tab-item .tab-menu-btn {
+    width: 3;
+    min-width: 3;
+    height: 1fr;
+    margin-right: 0;
+    padding: 0;
+    content-align: center middle;
+    color: $ws-muted;
+}
+
+#tab-tools {
+    width: auto;
+    height: 1;
+}
+
+#draft-tabs.overflowing #tab-tools {
+    dock: right;
+}
+
+.roomy #draft-tabs.overflowing #tab-tools {
+    dock: bottom;
+}
+
+.roomy #tab-tools {
+    layout: vertical;
+    width: 1fr;
+    height: auto;
+}
+
+.draft-tab-item.current,
+.draft-tab-item.current .draft-tab,
+.draft-tab-item.current .tab-menu-btn {
+    background: $ws-badge-bg;
+    color: $ws-badge-fg;
+}
+
+.draft-tab-item.current .draft-tab {
+    text-style: bold;
+}
+
+.draft-tab-item .tab-menu-btn:hover,
+.draft-tab-item .tab-menu-btn:focus {
+    background: $ws-btn-hover-bg;
+    color: $primary;
+    text-style: bold;
+}
+
+#draft-tabs #new-draft {
+    width: 4;
+    min-width: 3;
+    height: 1;
+    margin-right: 0;
+    padding: 0;
+    color: $primary;
+}
+
+#draft-tabs #new-draft:disabled {
+    color: $ws-muted;
+    opacity: 0.6;
+}
+
+.roomy #prompt-region {
+    layout: horizontal;
+}
+
+#writing-area {
+    width: 1fr;
+    height: 1fr;
+}
+
+.roomy #draft-tabs {
+    layout: vertical;
+    width: 22;
+    min-width: 16;
+    max-width: 42;
+    height: 1fr;
+    overflow: hidden auto;
+    padding: 1 1 0 0;
+}
+
+.roomy .draft-tab-item {
+    width: 1fr;
+    height: 3;
+    margin: 0 0 1 0;
+}
+
+.roomy #draft-tabs #new-draft {
+    width: 1fr;
+    height: 3;
+    margin: 0 0 1 0;
+    padding: 0;
+    content-align: left middle;
+    text-align: left;
+}
+
+TabOptions {
+    align: center middle;
+    background: $ws-scrim;
+}
+
+#tab-dialog .dialog-actions {
+    scrollbar-size-horizontal: 0;
+}
+
+#tab-dialog {
+    width: 50;
+    max-width: 96%;
+    height: auto;
+    padding: 1 1 0 1;
+    border: round $primary;
+    background: $ws-panel;
+}
+
+/* Session banner (wide left-right layout only) */
+
+#session-banner {
+    height: 4;
+    margin: 0 1;
+    border-top: solid $ws-hairline;
+    color: $ws-muted;
+}
+
+#session-mark {
+    width: auto;
+    height: 1fr;
+    margin-right: 2;
+    content-align: left middle;
+}
+
+#session-details {
+    width: 1fr;
+    height: 1fr;
+    content-align: left middle;
+}
+
+#session-name, #session-mode {
+    height: 1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+#session-name {
+    text-style: bold;
+    color: $ws-ink;
+}
+
+#session-keys {
+    width: auto;
+    height: 1fr;
+    content-align: right bottom;
+    text-align: right;
+}
+
+.tall-banner #session-banner {
+    height: 6;
+    padding: 1 0;
+}
+
+.compact-banner #session-banner {
+    height: 1;
+    border-top: none;
+}
+
+#session-banner.narrow #session-keys,
+.compact-banner #session-mark,
+.compact-banner #session-keys {
+    display: none;
+}
+
+.compact-banner #session-details {
+    layout: horizontal;
+}
+
+.compact-banner #session-name {
+    width: auto;
+    margin-right: 2;
+}
+
+.compact-banner #session-mode {
+    width: 1fr;
+}
+
+Screen.stacked #session-banner {
+    display: none;
+}
+
 /* Drag splitters */
 
 #width-handle,
-#height-handle {
+#tabs-handle,
+#attachments-handle {
     color: $ws-hairline;
     pointer: pointer;
 }
@@ -64,13 +280,25 @@ Screen {
     height: 1fr;
 }
 
-#height-handle {
+#tabs-handle {
+    display: none;
+    width: 1;
+    height: 1fr;
+    color: $ws-border;
+}
+
+.roomy #tabs-handle {
+    display: block;
+}
+
+#attachments-handle {
     width: 1fr;
     height: 1;
 }
 
 #width-handle:hover,
-#height-handle:hover {
+#tabs-handle:hover,
+#attachments-handle:hover {
     color: $primary;
 }
 
@@ -100,7 +328,7 @@ Screen {
     height: 1fr;
     border: none;
     border-left: heavy $ws-border;
-    background: $ws-surface;
+    background: $ws-workspace;
     color: $ws-ink;
     overflow-x: hidden;
     overflow-y: auto;
@@ -113,6 +341,11 @@ Screen {
 
 #prompt-editor:focus {
     border-left: heavy $primary;
+}
+
+.roomy #prompt-editor,
+.roomy #prompt-editor:focus {
+    border-left: none;
 }
 
 PromptTextArea .prompt-attachment {
@@ -290,7 +523,7 @@ PromptTextArea .prompt-template {
 #folder-path {
     width: 1fr;
     margin-right: 1;
-    background: $ws-surface;
+    background: $ws-workspace;
     color: $ws-ink;
     border: none;
 }
@@ -321,7 +554,7 @@ PromptTextArea .prompt-template {
     margin-top: 0;
     border: none;
     border-left: solid $ws-border;
-    background: $ws-surface;
+    background: $ws-workspace;
     color: $ws-ink;
     overflow-x: hidden;
     scrollbar-size-vertical: 1;
@@ -351,7 +584,7 @@ PromptTextArea .prompt-template {
 
 #attachment-actions {
     height: 1;
-    margin-top: 1;
+    margin-top: 0;
     margin-bottom: 1;
 }
 
@@ -380,7 +613,7 @@ PromptTextArea .prompt-template {
     width: 1fr;
     border: none;
     border-left: solid $ws-border;
-    background: $ws-surface;
+    background: $ws-workspace;
     scrollbar-size: 1 1;
 }
 
@@ -399,36 +632,111 @@ PromptTextArea .prompt-template {
     border-left: solid $primary;
 }
 
-/* Inputs and Selects in dialogs */
+/* Inputs, Selects, and Checkboxes in dialogs */
+
+Checkbox,
+Checkbox:ansi {
+    background: transparent;
+    color: $ws-ink;
+    border: none;
+    padding: 0;
+}
+
+Checkbox > .toggle--button,
+Checkbox:ansi > .toggle--button {
+    color: $ws-btn-bg;
+    background: $ws-btn-bg;
+    text-style: none;
+}
+
+Checkbox.-on > .toggle--button,
+Checkbox:ansi.-on > .toggle--button {
+    color: $primary;
+    background: $ws-btn-bg;
+    text-style: bold;
+}
+
+Checkbox:focus,
+Checkbox:ansi:focus {
+    background-tint: 0%;
+}
+
+Checkbox:focus > .toggle--label,
+Checkbox:ansi:focus > .toggle--label {
+    background: $ws-badge-bg;
+    color: $ws-badge-fg;
+    text-style: bold;
+}
+
+Checkbox:blur:hover > .toggle--label,
+Checkbox:ansi:blur:hover > .toggle--label {
+    background: $ws-panel-hover;
+    color: $ws-ink;
+}
 
 Input,
-Select > SelectCurrent {
+Input:ansi,
+Select > SelectCurrent,
+Select > SelectCurrent:ansi {
     background: $ws-surface;
     color: $ws-ink;
     border: round $ws-border;
 }
 
 Input:focus,
-Select:focus > SelectCurrent {
+Input:ansi:focus,
+Select:focus > SelectCurrent,
+Select:focus > SelectCurrent:ansi {
+    border: round $primary;
+    background-tint: 0%;
+}
+
+Input.-textual-compact,
+Input.-textual-compact:ansi,
+Select.-textual-compact > SelectCurrent,
+Select.-textual-compact > SelectCurrent:ansi {
+    border: none !important;
+    border-left: solid $ws-border !important;
+    background: $ws-surface;
+    color: $ws-ink;
+    padding: 0 1;
+    height: 1;
+}
+
+Input.-textual-compact:focus,
+Input.-textual-compact:ansi:focus,
+Select.-textual-compact:focus > SelectCurrent,
+Select.-textual-compact:focus > SelectCurrent:ansi {
+    border: none !important;
+    border-left: solid $primary !important;
+    background: $ws-panel-hover;
+    background-tint: 0%;
+}
+
+Select > SelectOverlay {
+    background: $ws-surface;
     border: round $primary;
 }
 
-Input.-textual-compact {
-    border: none;
-    border-left: solid $ws-border;
-    padding: 0 1;
-}
-
-Input.-textual-compact:focus {
-    border: none;
-    border-left: solid $primary;
-    background: $ws-panel-hover;
+Select > SelectOverlay > .option-list--option-highlighted {
+    background: $ws-table-cursor-bg;
+    color: $ws-ink;
+    text-style: bold;
 }
 
 #folder-path,
-#folder-path:focus {
-    border: none;
+#folder-path:focus,
+#folder-path:ansi,
+#folder-path:ansi:focus {
+    border: none !important;
+    background: $ws-workspace;
+    color: $ws-ink;
     padding: 0 1;
+}
+
+#folder-path:focus,
+#folder-path:ansi:focus {
+    background: $ws-panel-hover;
 }
 
 /* File tree and Skill paths */
@@ -550,11 +858,15 @@ SettingsPopup.wellspring-suspended .settings-dialog {
 
 #rewrite-config-dialog,
 #rewrite-review-dialog {
-    width: 88;
+    width: 72;
     max-width: 92%;
     background: $ws-panel;
     border: round $primary;
     padding: 1 2;
+}
+
+#rewrite-review-dialog {
+    width: 88;
 }
 
 /* Skills & Prompts library */
@@ -699,6 +1011,37 @@ SettingsPopup .dialog-actions {
     margin-right: 1;
 }
 
+#rewrite-config-dialog .field-label {
+    height: 1;
+    color: $ws-muted;
+    margin-top: 1;
+}
+
+#rewrite-config-dialog .rewrite-meta {
+    height: auto;
+    margin-top: 1;
+    padding-top: 1;
+    border-top: solid $ws-hairline;
+}
+
+#rewrite-config-dialog .meta-label {
+    width: auto;
+    height: 1;
+    color: $ws-muted;
+    margin-right: 2;
+}
+
+#rewrite-model {
+    width: 1fr;
+    height: 1;
+    color: $ws-ink;
+    text-style: bold;
+}
+
+#rewrite-config-dialog .dialog-actions {
+    margin: 1 0 0 0;
+}
+
 #rewrite-config-dialog Input,
 #rewrite-config-dialog Select {
     margin-bottom: 0;
@@ -740,4 +1083,12 @@ Screen.stacked #width-handle {
 Screen.stacked #side-pane {
     padding-left: 0;
     padding-top: 1;
+}
+
+Screen.stacked #attachments {
+    height: 5;
+}
+
+Screen.stacked #attachment-actions {
+    margin: 0;
 }

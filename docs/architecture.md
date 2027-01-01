@@ -13,6 +13,7 @@ Composition, rewriting, and delivery are separate. Every coding CLI (Claude Code
 | Module | Responsibility |
 | --- | --- |
 | `app.py` | UI orchestration, background workers, attachment preview, responsive layout |
+| `draft_tabs.py`, `layout.py` | Responsive draft tabs, tab options, and caller banner |
 | `themes.py` | Signature palettes (`obsidian-ink`, `sumi-jade`, `velvet-plum`, `parchment`), Textual themes, `TextAreaTheme` builder |
 | `wellspring.tcss` | Theme-driven layout and 3-tier button hierarchy (primary CTA, tonal tool, ghost/danger) |
 | `settings_screens.py` | Centered settings menus and a scrollable keymap generated from active bindings |
@@ -35,7 +36,8 @@ Rewrite providers are independent of the calling CLI. Compatible APIs use the sa
 ## State and execution
 
 - Draft and config writes use atomic rename and user-only permissions. Config lives under `user_config_path("wellspring")`; standalone drafts live under `user_state_path("wellspring")`.
-- In `$EDITOR` mode, drafts come from and return to the temporary file supplied by the calling CLI; the standalone draft store is not overwritten.
+- Standalone `draft.json` stores the tab list and active index. Older single drafts open as the first tab. Undo history and selections live only in memory.
+- In `$EDITOR` mode, the first tab starts with the supplied file. All tabs are temporary. Return writes only the active draft to that file and never touches standalone drafts.
 - Rewrite history is memory-only and scoped to one workflow. Only complete API turns are retained. Registered attachment markers are protected before transmission.
 - File-picker and system-index work run in threads; HTTP I/O uses async workers. System search is debounced and bounded.
 - Pasting always inserts literal text with no character-count cutoff; attachments are added explicitly through `@` completion or the file picker.

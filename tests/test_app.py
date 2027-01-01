@@ -1021,8 +1021,19 @@ async def test_all_surfaces_and_buttons_stay_consistent_across_themes(tmp_path: 
             await pilot.pause()
             palette = get_palette(theme_name)
 
-            assert app.screen.styles.background.hex == palette.canvas.upper()
-            assert editor.styles.background.hex == palette.surface.upper()
+            if theme_name == "obsidian-ink":
+                assert app.native_ansi_color
+                assert app.screen.styles.background.hex == "ansi_default"
+                for widget in (
+                    editor,
+                    app.query_one("#attachments"),
+                    app.query_one("#text-preview"),
+                    app.query_one("#preview-message"),
+                ):
+                    assert widget.styles.background.hex == "ansi_default"
+            else:
+                assert app.screen.styles.background.hex == palette.canvas.upper()
+                assert editor.styles.background.hex == palette.surface.upper()
             assert editor.styles.color.hex == palette.ink.upper()
             assert deliver.styles.background.hex == palette.primary.upper()
             assert deliver.styles.color.hex == palette.primary_fg.upper()
@@ -1037,13 +1048,26 @@ async def test_layout_uses_aspect_ratio_and_splitter_is_draggable(tmp_path: Path
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
 
-    async with app.run_test(size=(120, 40)) as pilot:
+    async with app.run_test(size=(140, 44)) as pilot:
         await pilot.pause()
         assert not app.screen.has_class("stacked")
+        assert not app.query("#height-handle")
         original_width = app._horizontal_split
-        original_toolbar_y = app.query_one("#settings-menu").region.y
         original_editor_cells = app.query_one("#editor-pane").size.width
-        original_prompt_cells = app.query_one("#prompt-region").size.height
+        original_tabs_width = app.query_one("#draft-tabs").size.width
+        original_attachments_height = app.query_one("#attachments").size.height
+
+        await pilot.mouse_down("#tabs-handle")
+        await pilot.hover("#prompt-region", offset=(32, 8))
+        await pilot.mouse_up("#tabs-handle")
+        await pilot.pause()
+        assert app.query_one("#draft-tabs").size.width > original_tabs_width
+
+        await pilot.mouse_down("#attachments-handle")
+        await pilot.hover("#side-pane", offset=(10, 16))
+        await pilot.mouse_up("#attachments-handle")
+        await pilot.pause()
+        assert app.query_one("#attachments").size.height > original_attachments_height
 
         await pilot.mouse_down("#width-handle")
         await pilot.hover("#workspace", offset=(70, 10))
@@ -1051,15 +1075,6 @@ async def test_layout_uses_aspect_ratio_and_splitter_is_draggable(tmp_path: Path
         await pilot.pause()
         assert app._horizontal_split < original_width
         assert app.query_one("#editor-pane").size.width < original_editor_cells
-
-        await pilot.mouse_down("#height-handle")
-        await pilot.hover("#editor-pane", offset=(20, 20))
-        await pilot.mouse_up("#height-handle")
-        await pilot.pause()
-        assert app.query_one("#prompt-region").size.height < original_prompt_cells
-        settings = app.query_one("#settings-menu")
-        assert settings.region.y < original_toolbar_y
-        assert settings.region.y == app.query_one("#select-all").region.y
 
     compact_app = WellspringApp()
     compact_app.draft = Draft(text="")

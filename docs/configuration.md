@@ -42,7 +42,7 @@ Preserve every `__WS_*_ATTACHMENT_####__` token exactly once in custom prompts. 
 
 | Section | Options |
 | --- | --- |
-| `ui` | `theme`: `obsidian-ink` (default), `sumi-jade`, `velvet-plum`, or `parchment` (light). Older theme names migrate automatically on load. |
+| `ui` | `theme`: `obsidian-ink` (default, uses your terminal background), `sumi-jade`, `velvet-plum`, or `parchment` (light). Older theme names migrate automatically on load. |
 | `promptTemplates` | `directory`: folder of Markdown templates; defaults to `prompts` beside the config |
 | `skillDirectories` | Ordered array of global skill folders. An empty array disables global disk discovery. |
 | `fileSearch` | `includeHidden`, `skipDirectories`, `ignoreFiles`, `searchRoots`, `priorityDirectories`, `excludePatterns`, `excludePaths`, `respectGitignore`, `maxDepth`, `maxIndexedFiles`, `indexer`, `systemSearch`, `systemSearchRoots`, `fzfOptions`, `useGlobalFzfOptions` |

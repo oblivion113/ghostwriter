@@ -135,12 +135,14 @@ class Draft:
     attachments: list[Attachment] = field(default_factory=list)
     id: str = field(default_factory=lambda: uuid4().hex)
     revision: int = 0
+    title: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return {
             "version": 5,
             "id": self.id,
             "revision": self.revision,
+            "title": self.title,
             "text": self.text,
             "attachments": [attachment.to_dict() for attachment in self.attachments],
         }
@@ -167,6 +169,7 @@ class Draft:
             attachments=attachments,
             id=str(data.get("id") or uuid4().hex),
             revision=int(data.get("revision", 0)),
+            title=str(data.get("title", "")),
         )
 
 

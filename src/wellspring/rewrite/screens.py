@@ -57,17 +57,19 @@ class RewriteConfigScreen(ModalScreen[RewriteOptions | None]):
                     id="rewrite-tidy",
                     compact=True,
                 )
-            yield Label("Source language")
-            yield Input(self.defaults.source_language, id="rewrite-source")
-            yield Label("Output language (both modes)")
+            yield Label("Source language", classes="field-label")
+            yield Input(self.defaults.source_language, id="rewrite-source", compact=True)
+            yield Label("Output language (both modes)", classes="field-label")
             yield Select(
                 [(language, language) for language in self.config.target_languages],
                 value=target_language,
                 allow_blank=False,
                 id="rewrite-target",
+                compact=True,
             )
-            yield Label("Rewrite API model")
-            yield Static(self.config.api.model, id="rewrite-model", markup=False)
+            with Horizontal(classes="rewrite-meta"):
+                yield Label("Rewrite API model", classes="meta-label")
+                yield Static(self.config.api.model, id="rewrite-model", markup=False)
             with Horizontal(classes="dialog-actions"):
                 yield Button(
                     "Run",

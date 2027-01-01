@@ -334,10 +334,10 @@ async def test_mouse_selection_exposes_actions_without_selecting_all(monkeypatch
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         editor = app.query_one("#prompt-editor")
-        # border-left: thick (1 cell) + padding: 1 2 -> text starts at (3, 1)
-        await pilot.mouse_down(editor, offset=(7, 1))
-        await pilot.hover(editor, offset=(10, 1))
-        await pilot.mouse_up(editor, offset=(10, 1))
+        # padding: 1 2 (tabs-handle replaces border-left in roomy mode) -> text starts at (2, 1)
+        await pilot.mouse_down(editor, offset=(6, 1))
+        await pilot.hover(editor, offset=(9, 1))
+        await pilot.mouse_up(editor, offset=(9, 1))
         await pilot.pause()
         assert editor.selected_text == "def"
         assert app.query_one("#copy").display

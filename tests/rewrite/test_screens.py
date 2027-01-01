@@ -26,8 +26,16 @@ async def test_rewrite_config_keeps_compact_run_control_visible(tmp_path: Path) 
 
         assert screen.query_one("#rewrite-translate").size.height == 1
         assert screen.query_one("#rewrite-tidy").size.height == 1
+        assert screen.query_one("#rewrite-source").size.height == 1
+        assert screen.query_one("#rewrite-target").size.height == 1
+        assert screen.query_one("#rewrite-model").size.height == 1
         assert screen.query_one("#rewrite-start").region.height == 1
         assert screen.query_one("#rewrite-start").region.y < screen.size.height
+        # Ensure obsidian-ink's ANSI theme does not leak ansi_default onto Checkbox boxes.
+        btn_style = screen.query_one("#rewrite-translate").get_component_rich_style(
+            "toggle--button"
+        )
+        assert btn_style.bgcolor is not None and btn_style.bgcolor.name != "default"
 
         screen._start()
         await pilot.pause()
