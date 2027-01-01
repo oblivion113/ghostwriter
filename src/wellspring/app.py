@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import asyncio
-import re
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Literal
+from typing import TYPE_CHECKING, ClassVar
 
 from rich.style import Style
 from rich.text import Text
@@ -15,35 +14,15 @@ from textual import events, on
 from textual.app import App, ComposeResult, SystemCommand
 from textual.binding import Binding
 from textual.containers import Horizontal, HorizontalScroll, Vertical, VerticalScroll
-from textual.document._document_navigator import DocumentNavigator
 from textual.events import Resize
 from textual.geometry import Size
-from textual.message import Message
 from textual.screen import ModalScreen, Screen
 from textual.theme import Theme
-from textual.timer import Timer
-from textual.widgets import (
-    Button,
-    DataTable,
-    Label,
-    OptionList,
-    Static,
-    TextArea,
-)
-from textual.widgets.option_list import Option
+from textual.widgets import Button, DataTable, Label, OptionList, Static, TextArea
 from textual.widgets.text_area import EditHistory, Selection
 from textual.worker import get_current_worker
 
-from .clipboard import copy_to_system_clipboard
-from .completions import (
-    SLASH_COMPLETIONS,
-    CompletionContext,
-    CompletionKind,
-    NamedCompletion,
-    SlashCompletion,
-    filter_named_completions,
-    find_completion_context,
-)
+from .completions import CompletionController
 from .config import (
     ConfigStore,
     FileSearchConfig,
@@ -52,6 +31,7 @@ from .config import (
     open_config_file,
     open_desktop_path,
 )
+from .delivery import EditorSession, copy_to_system_clipboard
 from .draft_tabs import (
     MAX_DRAFT_TABS,
     DraftTab,
@@ -60,35 +40,33 @@ from .draft_tabs import (
     TabMenuButton,
     TabOptions,
 )
-from .editor_session import EditorSession
-from .file_screens import FileChoice, FileTreeScreen, FolderInput
 from .files import (
     FileCompletion,
     FileSearchIndex,
-    can_search_system_files,
-    find_file_completions,
-    find_system_file_completions,
     looks_like_image,
     read_text_preview,
 )
 from .image_preview import PreviewPanel
-from .integration_screens import IntegrationsScreen
 from .integrations import HarnessIntegration, default_integrations, detect_integrations
-from .layout import SessionBanner, uses_stacked_layout
+from .library import (
+    PromptTemplate,
+    Skill,
+    discover_local_skills,
+    expand_prompt_references,
+    load_prompt_templates,
+)
 from .model import (
     Attachment,
     Draft,
+    DraftStore,
+    DraftWorkspace,
     count_attachment_references,
+    count_attachment_references_lines,
     format_attachment_editor_path,
     refresh_attachment_editor_paths,
+    remove_token_occurrences,
+    replace_attachment_token,
     serialize_draft,
-)
-from .prompt_screens import FolderSettingsScreen, PromptTemplateScreen
-from .prompt_templates import (
-    PROMPT_REFERENCE_PATTERN,
-    PromptTemplate,
-    expand_prompt_references,
-    load_prompt_templates,
 )
 from .rewrite import (
     PlaceholderIntegrityError,
@@ -97,11 +75,6 @@ from .rewrite import (
     RewriteSession,
     create_shared_http_client,
 )
-from .rewrite.screens import RewriteConfigScreen, RewriteReviewScreen
-from .rewrite.settings import ApiSettingsScreen
-from .settings_screens import KeymapScreen, SettingsMenu
-from .skills import Skill, discover_local_skills
-from .storage import DraftStore, DraftWorkspace, clear_legacy_image_cache
 from .themes import (
     THEME_PALETTES,
     UI_THEMES,
@@ -110,249 +83,32 @@ from .themes import (
     build_textual_theme,
     get_palette,
 )
-from .wrapping import NaturalWrappedDocument
+from .widgets import (
+    MAX_TABS_WIDTH,
+    MIN_TABS_WIDTH,
+    MIN_WRITING_WIDTH,
+    DragHandle,
+    FolderInput,
+    PromptPane,
+    PromptTextArea,
+    SessionBanner,
+    WritingArea,
+    uses_stacked_layout,
+)
 
 if TYPE_CHECKING:
     import httpx
 
-SKILL_TOKEN_PATTERN = re.compile(r"(?<!\S)/skill:[a-z0-9-]+(?=$|\s)")
-MAX_SYSTEM_COMPLETION_CACHE = 128
-SYSTEM_COMPLETION_DEBOUNCE = 0.12
-SYSTEM_COMPLETION_WORKER_GROUP = "system-file-completion"
+    from .completions import NamedCompletion
+    from .screens import FileChoice
+
 FILE_INDEX_WORKER_GROUP = "file-index-build"
 MIN_SIDE_PANE_WIDTH = 30
 WIDTH_HANDLE_SIZE = 1
-MIN_TABS_WIDTH = 16
-MAX_TABS_WIDTH = 42
-MIN_WRITING_WIDTH = 30
 MIN_ATTACHMENTS_HEIGHT = 3
 MIN_PREVIEW_CHROME = 10
 EMPTY_PREVIEW_TEXT = "No attachment selected\nType @ or press Ctrl+O to attach files"
 IDLE_PROMPT_HINT = "@ files · / skills & prompts · F4 rewrite"
-
-
-def _remove_token_occurrences(text: str, token: str) -> str:
-    """Remove every occurrence of an inline token while preserving line breaks."""
-    if not token or token not in text:
-        return text
-    lines: list[str] = []
-    for line in text.splitlines(keepends=True):
-        ending = ""
-        body = line
-        if body.endswith("\r\n"):
-            ending = "\r\n"
-            body = body[:-2]
-        elif body.endswith(("\n", "\r")):
-            ending = body[-1]
-            body = body[:-1]
-        if token in body:
-            updated = body.replace(token, "")
-            # Collapse double horizontal spaces introduced where an inline token was deleted.
-            updated = re.sub(r"(?<=\S) {2,}", " ", updated)
-            updated = re.sub(r"^ (?=\S)", "", updated) if body.startswith(token) else updated
-            body = updated
-        lines.append(body + ending)
-    return "".join(lines)
-
-
-class DragHandle(Static):
-    class Dragged(Message):
-        def __init__(self, handle: DragHandle, screen_x: float, screen_y: float) -> None:
-            super().__init__()
-            self.handle = handle
-            self.screen_x = screen_x
-            self.screen_y = screen_y
-
-        @property
-        def control(self) -> DragHandle:
-            return self.handle
-
-    def __init__(self, *, id: str) -> None:
-        super().__init__("", id=id)
-        self._dragging = False
-
-    def render(self) -> str:
-        horizontal = self.id == "attachments-handle" or (
-            self.id == "width-handle" and self.screen.has_class("stacked")
-        )
-        if horizontal:
-            return "─" * self.size.width
-        return "\n".join("│" for _ in range(self.size.height))
-
-    def on_mouse_down(self, event: events.MouseDown) -> None:
-        if event.button != 1:
-            return
-        self._dragging = True
-        self.capture_mouse()
-        event.stop()
-        event.prevent_default()
-
-    def on_mouse_move(self, event: events.MouseMove) -> None:
-        if not self._dragging:
-            return
-        self.post_message(self.Dragged(self, event.screen_x, event.screen_y))
-        event.stop()
-        event.prevent_default()
-
-    def on_mouse_up(self, event: events.MouseUp) -> None:
-        if not self._dragging:
-            return
-        self._dragging = False
-        self.release_mouse()
-        event.stop()
-        event.prevent_default()
-
-
-class PromptPane(Vertical):
-    """Adjust responsive prompt chrome against the pane Textual actually laid out."""
-
-    def __init__(self) -> None:
-        super().__init__(id="editor-pane")
-        self.tabs_width: int | None = None
-
-    def on_resize(self, event: Resize) -> None:
-        self.resize_prompt(event.size.height)
-
-    def resize_prompt(self, height: int) -> None:
-        self.set_class(height < 18, "short")
-        roomy = not self.screen.has_class("stacked") and self.size.width >= 76 and height >= 18
-        self.set_class(roomy, "roomy")
-        self.sync_tabs_width(roomy)
-
-    def sync_tabs_width(self, roomy: bool) -> None:
-        tabs = self.query_one("#draft-tabs", DraftTabs)
-        if not roomy or self.tabs_width is None:
-            tabs.styles.width = None
-            return
-        region_width = self.query_one("#prompt-region").size.width or self.size.width
-        max_width = max(MIN_TABS_WIDTH, min(MAX_TABS_WIDTH, region_width - MIN_WRITING_WIDTH))
-        tabs.styles.width = max(MIN_TABS_WIDTH, min(max_width, self.tabs_width))
-
-
-class WritingArea(Vertical):
-    def on_resize(self, event: Resize) -> None:
-        width = event.size.width
-        self.set_class(width < 74, "narrow")
-        self.set_class(width < 64, "tight")
-        self.set_class(width < 48 and event.size.height >= 5, "wrap-actions")
-        self.query_one("#prompts", Button).label = "Skills" if width < 64 else "Skills & Prompts"
-
-
-class PromptTextArea(TextArea):
-    BINDINGS: ClassVar[list[Binding]] = [
-        Binding("ctrl+a,super+a", "select_all", "Select all"),
-        Binding("f9", "select_paragraph", "Select paragraph"),
-    ]
-
-    def action_select_paragraph(self) -> None:
-        lines = self.document.lines
-        first = last = self.cursor_location[0]
-        if not lines[first].strip():
-            return
-        while first and lines[first - 1].strip():
-            first -= 1
-        while last + 1 < len(lines) and lines[last + 1].strip():
-            last += 1
-        self.selection = Selection((first, 0), (last, len(lines[last])))
-        self.record_cursor_width()
-
-    def rewrite_range(self, attachments: Sequence[Attachment]) -> Selection:
-        """Return the exact range to replace, rejecting partial attachment markers."""
-        if self.selection.is_empty:
-            row = self.document.line_count - 1
-            return Selection((0, 0), (row, len(self.document.get_line(row))))
-        for row, column in self.selection:
-            line = self.document.get_line(row)
-            for attachment in attachments:
-                token = attachment.editor_token
-                offset = line.find(token, max(0, column - len(token) + 1))
-                if 0 <= offset < column:
-                    raise ValueError("Select the complete attachment marker to rewrite it.")
-        return Selection(*sorted(self.selection))
-
-    def action_copy(self) -> None:
-        text = self.selected_text
-        if text:
-            self.app.copy_to_clipboard(text)
-            copy_to_system_clipboard(text)
-
-    COMPONENT_CLASSES = TextArea.COMPONENT_CLASSES | {
-        "prompt-attachment",
-        "prompt-skill",
-        "prompt-template",
-    }
-
-    def __init__(
-        self,
-        *args: object,
-        tab_behavior: Literal["focus", "indent"] = "indent",
-        **kwargs: object,
-    ) -> None:
-        super().__init__(*args, tab_behavior=tab_behavior, **kwargs)
-        self.indent_width = 2
-        self._style_cache_theme: str | None = None
-        self._attachment_style: Style | None = None
-        self._skill_style: Style | None = None
-        self._template_style: Style | None = None
-
-    def apply_palette(self, palette: ThemePalette) -> None:
-        theme = build_text_area_theme(palette, workspace=True)
-        self.register_theme(theme)
-        self.theme = theme.name
-        self._style_cache_theme = None
-        self._attachment_style = None
-        self._skill_style = None
-        self._template_style = None
-        self.refresh()
-
-    def _set_document(self, text: str, language: str | None) -> None:
-        super()._set_document(text, language)
-        self.wrapped_document = NaturalWrappedDocument(
-            self.document,
-            tab_width=self.indent_width,
-        )
-        self.navigator = DocumentNavigator(self.wrapped_document)
-        self._rewrap_and_refresh_virtual_size()
-
-    def _token_styles(self, app: WellspringApp) -> tuple[Style, Style, Style]:
-        if self._style_cache_theme != app.theme or self._attachment_style is None:
-            self._attachment_style = self.get_component_rich_style("prompt-attachment")
-            self._skill_style = self.get_component_rich_style("prompt-skill")
-            self._template_style = self.get_component_rich_style("prompt-template")
-            self._style_cache_theme = app.theme
-        return self._attachment_style, self._skill_style, self._template_style  # type: ignore[return-value]
-
-    def get_line(self, line_index: int) -> Text:
-        line = super().get_line(line_index)
-        plain = line.plain
-        if "@" not in plain and "/" not in plain:
-            return line
-        app = self.app
-        if not isinstance(app, WellspringApp):
-            return line
-        attachment_style, skill_style, template_style = self._token_styles(app)
-        if "@" in plain and app.draft.attachments:
-            for attachment in app.draft.attachments:
-                token = attachment.editor_token
-                start = 0
-                while (index := plain.find(token, start)) >= 0:
-                    line.stylize(attachment_style, index, index + len(token))
-                    start = index + len(token)
-
-        if "/" in plain:
-            if "/skill:" in plain:
-                for match in SKILL_TOKEN_PATTERN.finditer(plain):
-                    line.stylize(skill_style, match.start(), match.end())
-            if "/prompt:" in plain:
-                for match in PROMPT_REFERENCE_PATTERN.finditer(plain):
-                    line.stylize(template_style, match.start(), match.end())
-        return line
-
-    def _on_key(self, event: events.Key) -> None:
-        app = self.app
-        if isinstance(app, WellspringApp) and app._handle_completion_key(event.key):
-            event.stop()
-            event.prevent_default()
 
 
 @dataclass
@@ -435,17 +191,15 @@ class WellspringApp(App[None]):
             prompt=rewrite_config.prompt,
         )
         self.prompt_templates: list[PromptTemplate] = []
-        self._completion_candidates: list[FileCompletion | NamedCompletion] = []
-        self._completion_kind: CompletionKind | None = None
+        self._completions = CompletionController(self)
         self._folder_override: Path | None = None
         self._file_index_root: Path | None = None
         self._file_search_index: FileSearchIndex | None = None
         self._file_index_building_root: Path | None = None
-        self._system_completion_cache: dict[tuple[Path, str], list[FileCompletion]] = {}
-        self._system_completion_timer: Timer | None = None
         self._skill_catalog: tuple[Skill, ...] | None = None
         self._attachment_counts: dict[str, int] = {}
         self._status_override: str = ""
+        self._last_rendered_status: tuple[bool, str] | None = None
         self._stacked = False
         self._horizontal_split = 0.64
         self._vertical_split = 0.55
@@ -458,6 +212,13 @@ class WellspringApp(App[None]):
     @draft.setter
     def draft(self, draft: Draft) -> None:
         self.workspace.drafts[self.workspace.active] = draft
+
+    @property
+    def _completion_candidates(self) -> list[FileCompletion | NamedCompletion]:
+        return self._completions.candidates
+
+    def _handle_completion_key(self, key: str) -> bool:
+        return self._completions.handle_key(key)
 
     def _load_workspace(self) -> DraftWorkspace:
         if self.edit_path is None:
@@ -518,10 +279,14 @@ class WellspringApp(App[None]):
         yield SystemCommand("Quit", "Exit Wellspring", self.action_quit)
 
     def action_help(self) -> None:
+        from .screens import KeymapScreen
+
         self.screen.set_focus(self._prompt_editor)
         self.push_screen(KeymapScreen(self.screen))
 
     def action_configure_folders(self) -> None:
+        from .screens import FolderSettingsScreen
+
         try:
             config = self.config_store.reload()
         except (OSError, TypeError, ValueError) as error:
@@ -535,12 +300,16 @@ class WellspringApp(App[None]):
         self.notify("Folders updated")
 
     def action_settings(self) -> None:
+        from .screens import SettingsMenu
+
         if isinstance(self.screen, ModalScreen):
             return
         self.screen.set_focus(self._prompt_editor)
         self.push_screen(SettingsMenu("Settings", self.get_system_commands(self.screen)))
 
     def search_themes(self) -> None:
+        from .screens import SettingsMenu
+
         ordered = sorted(
             THEME_PALETTES,
             key=lambda palette: (palette.name != self.theme, palette.name),
@@ -721,12 +490,10 @@ class WellspringApp(App[None]):
         else:
             self._refresh_attachment_table()
         self.action_refresh_workspace()
-        if not self.is_headless:
-            self.run_worker(self._clear_legacy_image_cache(), group="cache-cleanup")
         if self.initial_paths:
             self._add_paths(self.initial_paths)
         self._refresh_progress()
-        self.query_one("#prompt-editor", TextArea).focus()
+        self._prompt_editor.focus()
 
     def post_display_hook(self) -> None:
         self._preview.sync_image()
@@ -765,9 +532,13 @@ class WellspringApp(App[None]):
             self.config = replace(self.config, ui=updated.ui)
 
     def _refresh_progress(self) -> None:
+        state = (bool(self._status_override), self._status_override or IDLE_PROMPT_HINT)
+        if state == self._last_rendered_status:
+            return
+        self._last_rendered_status = state
         progress = self.query_one("#progress", Static)
-        progress.set_class(bool(self._status_override), "active-status")
-        progress.update(self._status_override or IDLE_PROMPT_HINT)
+        progress.set_class(state[0], "active-status")
+        progress.update(state[1])
 
     def _update_attachments_title(self) -> None:
         palette = get_palette(self.theme)
@@ -786,13 +557,10 @@ class WellspringApp(App[None]):
             self.store.save_workspace(self.workspace)
 
     def action_new_draft(self) -> None:
-        self._open_draft(Draft())
-
-    def _open_draft(self, draft: Draft) -> None:
         if len(self.workspace.drafts) >= MAX_DRAFT_TABS:
             self.notify(f"Maximum of {MAX_DRAFT_TABS} draft tabs reached", severity="warning")
             return
-        self.workspace.drafts.append(draft)
+        self.workspace.drafts.append(Draft())
         self._switch_draft(len(self.workspace.drafts) - 1)
 
     def action_cycle_draft(self, step: int) -> None:
@@ -843,8 +611,7 @@ class WellspringApp(App[None]):
             self._draft_views[self.draft.id] = DraftView(
                 editor.history, editor.selection, self.selected_attachment_id
             )
-        self._cancel_system_completion_search()
-        self._hide_completions()
+        self._completions.hide()
         self._reset_attachment_preview()
         self.workspace.active = index
         view = self._draft_views.pop(self.draft.id, None)
@@ -860,9 +627,6 @@ class WellspringApp(App[None]):
             self._refresh_attachment_table()
         self.query_one(DraftTabs).sync()
         self._persist_draft()
-
-    async def _clear_legacy_image_cache(self) -> None:
-        await asyncio.to_thread(clear_legacy_image_cache)
 
     def _open_config(self) -> None:
         open_config_file(self.config_store.path)
@@ -882,6 +646,8 @@ class WellspringApp(App[None]):
             self.notify("Config opened. Save it, then choose Refresh.")
 
     def action_configure_api(self) -> None:
+        from .rewrite.screens import ApiSettingsScreen
+
         try:
             api = self.config_store.reload().rewrite.api
         except (OSError, TypeError, ValueError) as error:
@@ -890,13 +656,11 @@ class WellspringApp(App[None]):
         self.push_screen(ApiSettingsScreen(api, partial(self._save_api_settings, original=api)))
 
     def action_configure_integrations(self) -> None:
-        self.run_worker(
-            self._configure_integrations(),
-            exclusive=True,
-            group="integrations",
-        )
+        self.run_worker(self._configure_integrations(), exclusive=True, group="integrations")
 
     async def _configure_integrations(self) -> None:
+        from .screens import IntegrationsScreen
+
         detected = await asyncio.to_thread(detect_integrations, self.integrations)
         desired = await self.push_screen_wait(
             IntegrationsScreen([status for _, status in detected])
@@ -935,9 +699,7 @@ class WellspringApp(App[None]):
             elif message is not None:
                 self.notify(message)
         self.action_refresh_workspace()
-        self._set_status(
-            "Integration setup finished with errors" if errors else ""
-        )
+        self._set_status("Integration setup finished with errors" if errors else "")
 
     def _save_api_settings(
         self,
@@ -956,13 +718,10 @@ class WellspringApp(App[None]):
         self.rewrite_defaults = replace(self.rewrite_defaults, api=saved)
         self.notify("API settings saved")
 
-    def _refresh_application(self) -> None:
-        self._reload_config()
-        self.action_refresh_workspace()
-
     def _reload_config_command(self) -> None:
         try:
-            self._refresh_application()
+            self._reload_config()
+            self.action_refresh_workspace()
         except (OSError, TypeError, ValueError) as error:
             self.notify(f"Could not refresh: {error}", severity="error")
         else:
@@ -1007,19 +766,21 @@ class WellspringApp(App[None]):
         self._status_override = message
         self._refresh_progress()
 
-    def _refresh_attachment_table(self, text: str | None = None) -> None:
+    def _render_attachment_table(self, counts: dict[str, int]) -> None:
         table = self.query_one("#attachments", DataTable)
-        if text is None:
-            text = self._prompt_editor.text if self._prompt_editor is not None else self.draft.text
-        counts = count_attachment_references(text, self.draft.attachments)
         self._attachment_counts = counts
         table.clear()
         for row, attachment in enumerate(self.draft.attachments):
-            count = counts.get(attachment.id, 0)
-            table.add_row(attachment.display_path, f"×{count}", key=attachment.id)
+            table.add_row(attachment.display_path, f"×{counts.get(attachment.id, 0)}", key=attachment.id)
             if attachment.id == self.selected_attachment_id:
                 table.move_cursor(row=row, animate=False)
         self._update_attachments_title()
+
+    def _refresh_attachment_table(self, text: str | None = None) -> None:
+        if text is None:
+            text = self._prompt_editor.text if self._prompt_editor is not None else self.draft.text
+        counts = count_attachment_references(text, self.draft.attachments)
+        self._render_attachment_table(counts)
         self._refresh_progress()
 
     def _refresh_attachment_markers(self) -> None:
@@ -1093,6 +854,8 @@ class WellspringApp(App[None]):
         self.query_one("#prompt-editor", TextArea).focus()
 
     def _open_file_picker(self, *, replace: bool = False) -> None:
+        from .screens import FileTreeScreen
+
         attachment_id = self.selected_attachment_id if replace else None
         if replace and not attachment_id:
             self.notify("Select an attachment first", severity="warning")
@@ -1130,6 +893,7 @@ class WellspringApp(App[None]):
             return
 
         editor = self.query_one("#prompt-editor", TextArea)
+        previous_attachments = [replace(item) for item in self.draft.attachments]
         old_token = old.editor_token
         existing = next(
             (
@@ -1168,7 +932,9 @@ class WellspringApp(App[None]):
             new_token = old.editor_token
             target_attachment = old
 
-        updated_text = editor.text.replace(old_token, new_token)
+        updated_text = replace_attachment_token(
+            editor.text, previous_attachments, old_token, new_token
+        )
         self.draft.text = updated_text
         editor.load_text(updated_text)
         self.selected_attachment_id = target_attachment.id
@@ -1228,11 +994,11 @@ class WellspringApp(App[None]):
     def _set_folder(self, folder: Path | None) -> None:
         self._folder_override = folder
         self._display_folder()
-        self._cancel_system_completion_search()
+        self._completions.cancel_system_search()
         self._invalidate_file_index()
         if not self.is_headless:
             self._start_file_index_build(self._search_root())
-        self._update_completions()
+        self._completions.update()
         self.query_one("#prompt-editor").focus()
 
     def _invalidate_file_index(self) -> None:
@@ -1240,7 +1006,7 @@ class WellspringApp(App[None]):
         self._file_index_root = None
         self._file_search_index = None
         self._file_index_building_root = None
-        self._system_completion_cache.clear()
+        self._completions.clear_cache()
 
     @staticmethod
     def _build_scoped_index(root: Path, search: FileSearchConfig) -> FileSearchIndex:
@@ -1283,263 +1049,15 @@ class WellspringApp(App[None]):
             exit_on_error=False,
         )
 
-    def _finish_file_index_build(
-        self,
-        root: Path,
-        index: FileSearchIndex,
-    ) -> None:
+    def _finish_file_index_build(self, root: Path, index: FileSearchIndex) -> None:
         if self._file_index_building_root == root:
             self._file_index_building_root = None
         if self._search_root() != root:
             return
         self._file_index_root = root
         self._file_search_index = index
-        if self._completion_context("file") is not None:
-            self._update_file_completions()
-
-    def _completion_context(self, kind: CompletionKind) -> CompletionContext | None:
-        editor = self.query_one("#prompt-editor", TextArea)
-        row, column = editor.cursor_location
-        if not editor.selection.is_empty or row >= editor.document.line_count:
-            return None
-        return find_completion_context(
-            kind,
-            editor.document.get_line(row),
-            row,
-            column,
-        )
-
-    def _update_completions(self) -> None:
-        if self._completion_context("slash") is not None:
-            self._cancel_system_completion_search()
-            self._update_slash_completions()
-        elif self._completion_context("skill") is not None:
-            self._cancel_system_completion_search()
-            self._update_skill_completions()
-        elif self._completion_context("template") is not None:
-            self._cancel_system_completion_search()
-            self._update_template_completions()
-        else:
-            self._update_file_completions()
-
-    def _cancel_system_completion_search(self) -> None:
-        if self._system_completion_timer is not None:
-            self._system_completion_timer.stop()
-            self._system_completion_timer = None
-        self.workers.cancel_group(self, SYSTEM_COMPLETION_WORKER_GROUP)
-
-    def _update_file_completions(self) -> None:
-        self._cancel_system_completion_search()
-        context = self._completion_context("file")
-        if context is None:
-            self._hide_completions()
-            return
-        query = context.query
-        if any(attachment.editor_token == f"@{query}" for attachment in self.draft.attachments):
-            self._hide_completions()
-            return
-
-        root = self._search_root()
-        search = self.config.file_search
-        search_system = search.system_search and can_search_system_files(query)
-        project_limit = 8 if search_system else 12
-
-        if self._file_index_root != root:
-            if self.is_headless:
-                index = self._build_scoped_index(root, search)
-                self._file_index_root = root
-                self._file_search_index = index
-            else:
-                self._start_file_index_build(root)
-                project_candidates = find_file_completions(
-                    root,
-                    query,
-                    (),
-                    limit=project_limit,
-                    include_hidden=search.include_hidden,
-                    fzf_options=search.fzf_options,
-                    use_global_fzf_options=search.use_global_fzf_options,
-                    priority_directories=search.priority_directories,
-                )
-                if project_candidates:
-                    self._show_file_completions(project_candidates)
-                else:
-                    self._hide_completions()
-                return
-
-        if self._file_search_index is not None and self._file_search_index.root == root:
-            project_candidates = self._file_search_index.search(
-                query,
-                limit=project_limit,
-                include_hidden=search.include_hidden,
-                fzf_options=search.fzf_options,
-                use_global_fzf_options=search.use_global_fzf_options,
-            )
-        else:
-            project_candidates = find_file_completions(
-                root,
-                query,
-                (),
-                limit=project_limit,
-                include_hidden=search.include_hidden,
-                fzf_options=search.fzf_options,
-                use_global_fzf_options=search.use_global_fzf_options,
-                priority_directories=search.priority_directories,
-            )
-
-        if project_candidates:
-            self._show_file_completions(project_candidates)
-        else:
-            self._hide_completions()
-
-        if not search_system:
-            return
-        cache_key = (root, query)
-        if cache_key in self._system_completion_cache:
-            self._merge_system_file_completions(
-                query,
-                root,
-                project_candidates,
-                self._system_completion_cache[cache_key],
-            )
-            return
-
-        self._system_completion_timer = self.set_timer(
-            SYSTEM_COMPLETION_DEBOUNCE,
-            lambda: self._start_system_file_search(
-                query,
-                root,
-                project_candidates,
-                search,
-            ),
-        )
-
-    def _start_system_file_search(
-        self,
-        query: str,
-        root: Path,
-        project_candidates: list[FileCompletion],
-        search: FileSearchConfig,
-    ) -> None:
-        self._system_completion_timer = None
-
-        def search_outside_project() -> None:
-            worker = get_current_worker()
-            candidates = find_system_file_completions(
-                root,
-                query,
-                include_hidden=search.include_hidden,
-                skipped_directories=search.skipped_directories,
-                exclude_patterns=search.exclude_patterns,
-                exclude_paths=search.exclude_paths,
-                system_search_roots=search.system_search_roots,
-                fzf_options=search.fzf_options,
-                use_global_fzf_options=search.use_global_fzf_options,
-                cancelled=lambda: worker.is_cancelled,
-            )
-            if worker.is_cancelled:
-                return
-            try:
-                self.call_from_thread(
-                    self._merge_system_file_completions,
-                    query,
-                    root,
-                    project_candidates,
-                    candidates,
-                )
-            except RuntimeError:
-                pass
-
-        self.run_worker(
-            search_outside_project,
-            thread=True,
-            exclusive=True,
-            group=SYSTEM_COMPLETION_WORKER_GROUP,
-            exit_on_error=False,
-        )
-
-    def _show_file_completions(self, candidates: list[FileCompletion]) -> None:
-        if not candidates:
-            self._hide_completions()
-            return
-        self._completion_candidates = candidates
-        self._completion_kind = "file"
-        options = self.query_one("#prompt-completions", OptionList)
-        options.clear_options()
-        options.add_options(
-            Option(candidate.label, id=str(index)) for index, candidate in enumerate(candidates)
-        )
-        options.styles.height = 8
-        options.highlighted = 0
-        options.display = True
-
-    def _merge_system_file_completions(
-        self,
-        query: str,
-        root: Path,
-        project_candidates: list[FileCompletion],
-        system_candidates: list[FileCompletion],
-    ) -> None:
-        cache_key = (root, query)
-        if (
-            cache_key not in self._system_completion_cache
-            and len(self._system_completion_cache) >= MAX_SYSTEM_COMPLETION_CACHE
-        ):
-            self._system_completion_cache.pop(next(iter(self._system_completion_cache)))
-        self._system_completion_cache[cache_key] = system_candidates
-        context = self._completion_context("file")
-        if context is None or context.query != query or self._search_root() != root:
-            return
-        project_paths = {candidate.path for candidate in project_candidates}
-        combined = project_candidates + [
-            candidate for candidate in system_candidates if candidate.path not in project_paths
-        ]
-        self._show_file_completions(combined[:12])
-
-    def _show_named_completions(
-        self,
-        kind: Literal["slash", "skill", "template"],
-        candidates: Sequence[NamedCompletion],
-        token_prefix: str,
-        *,
-        token_suffix: str = "",
-    ) -> None:
-        if not candidates:
-            self._hide_completions()
-            return
-        self._completion_candidates = list(candidates)
-        self._completion_kind = kind
-        options = self.query_one("#prompt-completions", OptionList)
-        options.clear_options()
-        rendered: list[Option] = []
-        for index, candidate in enumerate(candidates):
-            prompt = Text(no_wrap=True, overflow="ellipsis")
-            prompt.append(
-                f"{token_prefix}{candidate.name}{token_suffix}",
-                style=Style(bold=True),
-            )
-            description = " ".join(candidate.description.split())
-            if description:
-                prompt.append("\n")
-                prompt.append(description, style=Style(dim=True))
-            rendered.append(Option(prompt, id=str(index)))
-        options.add_options(rendered)
-        options.styles.height = 8
-        options.highlighted = 0
-        options.display = True
-
-    def _update_slash_completions(self) -> None:
-        context = self._completion_context("slash")
-        candidates = (
-            filter_named_completions(
-                context.query,
-                SLASH_COMPLETIONS,
-                allow_infix=False,
-            )
-            if context is not None
-            else []
-        )
-        self._show_named_completions("slash", candidates, "/", token_suffix=":")
+        if self._completions.context("file") is not None:
+            self._completions.update_files()
 
     def _all_skills(self) -> tuple[Skill, ...]:
         if self._skill_catalog is None:
@@ -1551,143 +1069,6 @@ class WellspringApp(App[None]):
 
     def _available_skills(self) -> Sequence[Skill]:
         return [skill for skill in self._all_skills() if skill.user_invocable]
-
-    def _update_skill_completions(self) -> None:
-        context = self._completion_context("skill")
-        candidates = (
-            filter_named_completions(context.query, self._available_skills())
-            if context is not None
-            else []
-        )
-        self._show_named_completions("skill", candidates, "/skill:")
-
-    def _update_template_completions(self) -> None:
-        context = self._completion_context("template")
-        candidates = (
-            filter_named_completions(context.query, self.prompt_templates)
-            if context is not None
-            else []
-        )
-        self._show_named_completions("template", candidates, "/prompt:")
-
-    def _hide_completions(self) -> None:
-        self._cancel_system_completion_search()
-        self._completion_candidates = []
-        self._completion_kind = None
-        self.query_one("#prompt-completions", OptionList).display = False
-
-    def _handle_completion_key(self, key: str) -> bool:
-        options = self.query_one("#prompt-completions", OptionList)
-        if not options.display or not self._completion_candidates:
-            return False
-        if key == "tab":
-            self._accept_completion(options.highlighted or 0)
-        elif key == "down":
-            current = options.highlighted or 0
-            options.highlighted = (current + 1) % len(self._completion_candidates)
-        elif key == "up":
-            current = options.highlighted or 0
-            options.highlighted = (current - 1) % len(self._completion_candidates)
-        elif key == "escape":
-            self._hide_completions()
-        else:
-            return False
-        return True
-
-    def _accept_completion(self, index: int) -> None:
-        if self._completion_kind == "file":
-            self._accept_file_completion(index)
-        elif self._completion_kind == "skill":
-            self._accept_skill_completion(index)
-        elif self._completion_kind == "template":
-            self._accept_template_completion(index)
-        elif self._completion_kind == "slash":
-            self._accept_slash_completion(index)
-
-    def _accept_slash_completion(self, index: int) -> None:
-        if index < 0 or index >= len(self._completion_candidates):
-            return
-        candidate = self._completion_candidates[index]
-        context = self._completion_context("slash")
-        if context is None or not isinstance(candidate, SlashCompletion):
-            self._hide_completions()
-            return
-        start, end = context.start, context.end
-        editor = self.query_one("#prompt-editor", TextArea)
-        result = editor.replace(
-            candidate.token,
-            start,
-            end,
-            maintain_selection_offset=False,
-        )
-        editor.move_cursor(result.end_location)
-        self._update_completions()
-        editor.focus()
-
-    def _accept_file_completion(self, index: int) -> None:
-        if index < 0 or index >= len(self._completion_candidates):
-            return
-        candidate = self._completion_candidates[index]
-        context = self._completion_context("file")
-        if context is None or not isinstance(candidate, FileCompletion):
-            self._hide_completions()
-            return
-        start, end = context.start, context.end
-        editor = self.query_one("#prompt-editor", TextArea)
-        result = editor.replace("", start, end, maintain_selection_offset=False)
-        editor.move_cursor(result.end_location)
-        self._hide_completions()
-        try:
-            self._add_attachment(candidate.path)
-        except (OSError, ValueError) as error:
-            self.notify(str(error), severity="error")
-        editor.focus()
-
-    def _accept_skill_completion(self, index: int) -> None:
-        if index < 0 or index >= len(self._completion_candidates):
-            return
-        candidate = self._completion_candidates[index]
-        context = self._completion_context("skill")
-        if context is None or not isinstance(candidate, Skill):
-            self._hide_completions()
-            return
-        start, end = context.start, context.end
-        editor = self.query_one("#prompt-editor", TextArea)
-        row, column = end
-        line = editor.document.get_line(row)
-        suffix = "" if column < len(line) and line[column].isspace() else " "
-        result = editor.replace(
-            f"{candidate.token}{suffix}",
-            start,
-            end,
-            maintain_selection_offset=False,
-        )
-        editor.move_cursor(result.end_location)
-        self._hide_completions()
-        editor.focus()
-
-    def _accept_template_completion(self, index: int) -> None:
-        if index < 0 or index >= len(self._completion_candidates):
-            return
-        candidate = self._completion_candidates[index]
-        context = self._completion_context("template")
-        if context is None or not isinstance(candidate, PromptTemplate):
-            self._hide_completions()
-            return
-        start, end = context.start, context.end
-        editor = self.query_one("#prompt-editor", TextArea)
-        row, column = end
-        line = editor.document.get_line(row)
-        suffix = "" if column < len(line) and line[column].isspace() else " "
-        result = editor.replace(
-            f"{candidate.reference}{suffix}",
-            start,
-            end,
-            maintain_selection_offset=False,
-        )
-        editor.move_cursor(result.end_location)
-        self._hide_completions()
-        editor.focus()
 
     def _insert_prompt_template(self, template: PromptTemplate | Skill) -> None:
         reference = template.token if isinstance(template, Skill) else template.reference
@@ -1708,6 +1089,8 @@ class WellspringApp(App[None]):
         editor.focus()
 
     async def _choose_prompt_template(self) -> None:
+        from .screens import PromptTemplateScreen
+
         decision = await self.push_screen_wait(
             PromptTemplateScreen(
                 self.prompt_templates,
@@ -1725,21 +1108,12 @@ class WellspringApp(App[None]):
 
     def _process_prompt_templates(self) -> None:
         editor = self.query_one("#prompt-editor", TextArea)
-        expanded, missing = expand_prompt_references(
-            editor.text,
-            self.prompt_templates,
-        )
+        expanded, missing = expand_prompt_references(editor.text, self.prompt_templates)
         if missing:
-            self.notify(
-                f"Missing Prompt template: {', '.join(missing)}",
-                severity="error",
-            )
+            self.notify(f"Missing Prompt template: {', '.join(missing)}", severity="error")
             return
         if expanded == editor.text:
-            self.notify(
-                "Add a Prompt template with /prompt: before expanding",
-                severity="warning",
-            )
+            self.notify("Add a Prompt template with /prompt: before expanding", severity="warning")
             return
         editor.load_text(expanded)
         editor.focus()
@@ -1831,11 +1205,7 @@ class WellspringApp(App[None]):
         self.action_copy_prompt()
 
     def action_prompts(self) -> None:
-        self.run_worker(
-            self._choose_prompt_template(),
-            exclusive=True,
-            group="prompt-templates",
-        )
+        self.run_worker(self._choose_prompt_template(), exclusive=True, group="prompt-templates")
 
     def action_expand_prompts(self) -> None:
         self._process_prompt_templates()
@@ -1858,6 +1228,8 @@ class WellspringApp(App[None]):
         return self._shared_http_client
 
     async def _rewrite(self, *, skip_config: bool = False) -> None:
+        from .rewrite.screens import RewriteConfigScreen, RewriteReviewScreen
+
         editor = self.query_one(PromptTextArea)
         try:
             start, end = editor.rewrite_range(self.draft.attachments)
@@ -1912,8 +1284,7 @@ class WellspringApp(App[None]):
                     now = time.monotonic()
                     if now - last_update >= 0.08:
                         last_update = now
-                        elapsed = now - started
-                        self._set_status(f"{prefix} ({elapsed:.1f}s · {total_chars} chars)")
+                        self._set_status(f"{prefix} ({now - started:.1f}s · {total_chars} chars)")
 
                 return on_delta
 
@@ -1978,7 +1349,7 @@ class WellspringApp(App[None]):
         self._open_file_picker()
 
     def action_refresh_workspace(self) -> None:
-        self._cancel_system_completion_search()
+        self._completions.cancel_system_search()
         self.prompt_templates = load_prompt_templates(self.config.prompt_templates.directory)
         self._invalidate_file_index()
         self._skill_catalog = None
@@ -1986,7 +1357,7 @@ class WellspringApp(App[None]):
         self._refresh_attachment_markers()
         if not self.is_headless:
             self._start_file_index_build(self._search_root())
-        self._update_completions()
+        self._completions.update()
 
     @on(TextArea.SelectionChanged, "#prompt-editor")
     def selection_changed(self, event: TextArea.SelectionChanged) -> None:
@@ -1994,8 +1365,7 @@ class WellspringApp(App[None]):
         actions = self.query_one("#actions")
         if actions.has_class("selecting") != selected:
             if selected:
-                self._cancel_system_completion_search()
-                self._hide_completions()
+                self._completions.hide()
             actions.set_class(selected, "selecting")
             actions.scroll_home(animate=False)
 
@@ -2049,15 +1419,13 @@ class WellspringApp(App[None]):
             if tabs:
                 tabs.first(DraftTab).set_caption("", event.text_area.document.get_line(0))
         if self.draft.attachments:
-            lines = event.text_area.document.lines
-            if not self._reconcile_attachments_lines(lines):
-                self._sync_attachment_counts(lines)
-        self._update_completions()
+            self._reconcile_and_sync_lines(event.text_area.document.lines)
+        self._completions.update()
         self._refresh_progress()
 
     @on(OptionList.OptionSelected, "#prompt-completions")
     def completion_selected(self, event: OptionList.OptionSelected) -> None:
-        self._accept_completion(event.option_index)
+        self._completions.accept(event.option_index)
 
     @on(DataTable.RowHighlighted, "#attachments")
     def attachment_highlighted(self, event: DataTable.RowHighlighted) -> None:
@@ -2162,75 +1530,28 @@ class WellspringApp(App[None]):
     def _reset_attachment_preview(self) -> None:
         self._show_attachment_preview(None)
 
-    def _sync_attachment_counts(self, lines: Sequence[str]) -> None:
-        """Update table reference counts without joining full text unless a count changed."""
-        ordered = sorted(
-            self.draft.attachments,
-            key=lambda item: len(item.editor_token),
-            reverse=True,
-        )
-        new_counts = {attachment.id: 0 for attachment in ordered}
-        for line in lines:
-            if "@" not in line:
-                continue
-            remaining = line
-            for attachment in ordered:
-                token = attachment.editor_token
-                if token in remaining:
-                    occurrences = remaining.count(token)
-                    new_counts[attachment.id] += occurrences
-                    remaining = remaining.replace(token, f"\0{attachment.id}\0")
-        if new_counts != self._attachment_counts:
-            self._attachment_counts = new_counts
-            table = self.query_one("#attachments", DataTable)
-            table.clear()
-            for attachment in self.draft.attachments:
-                table.add_row(
-                    attachment.display_path,
-                    f"×{new_counts.get(attachment.id, 0)}",
-                    key=attachment.id,
-                )
-            self._update_attachments_title()
-
-    def _reconcile_attachments_lines(self, lines: Sequence[str]) -> list[Attachment]:
-        present: set[str] = set()
-        pending = list(self.draft.attachments)
-        for line in lines:
-            if not pending or "@" not in line:
-                continue
-            still_pending: list[Attachment] = []
-            for item in pending:
-                if item.editor_token in line:
-                    present.add(item.id)
-                else:
-                    still_pending.append(item)
-            pending = still_pending
-        if not pending:
-            return []
-        removed = pending
-        removed_ids = {item.id for item in removed}
-        self.draft.attachments = [
-            item for item in self.draft.attachments if item.id not in removed_ids
-        ]
-        if self.selected_attachment_id in removed_ids:
-            self.selected_attachment_id = None
-            self._reset_attachment_preview()
-        self._sync_attachment_counts(lines)
+    def _apply_reconciled_counts(self, counts: dict[str, int]) -> list[Attachment]:
+        removed = [item for item in self.draft.attachments if counts.get(item.id, 0) == 0]
+        if removed:
+            removed_ids = {item.id for item in removed}
+            self.draft.attachments = [
+                item for item in self.draft.attachments if item.id not in removed_ids
+            ]
+            counts = {k: v for k, v in counts.items() if k not in removed_ids}
+            if self.selected_attachment_id in removed_ids:
+                self.selected_attachment_id = None
+                self._reset_attachment_preview()
+        if removed or counts != self._attachment_counts:
+            self._render_attachment_table(counts)
         return removed
+
+    def _reconcile_and_sync_lines(self, lines: Sequence[str]) -> list[Attachment]:
+        counts = count_attachment_references_lines(lines, self.draft.attachments)
+        return self._apply_reconciled_counts(counts)
 
     def _reconcile_attachments(self, text: str) -> list[Attachment]:
-        removed = [item for item in self.draft.attachments if item.editor_token not in text]
-        if not removed:
-            return []
-        removed_ids = {item.id for item in removed}
-        self.draft.attachments = [
-            item for item in self.draft.attachments if item.id not in removed_ids
-        ]
-        if self.selected_attachment_id in removed_ids:
-            self.selected_attachment_id = None
-            self._reset_attachment_preview()
-        self._refresh_attachment_table(text)
-        return removed
+        counts = count_attachment_references(text, self.draft.attachments)
+        return self._apply_reconciled_counts(counts)
 
     def _remove_selected_attachment(self) -> None:
         if self.selected_attachment_id is None:
@@ -2243,11 +1564,12 @@ class WellspringApp(App[None]):
         if removed is None:
             return
 
+        previous_attachments = list(self.draft.attachments)
         self.draft.attachments = [
             item for item in self.draft.attachments if item.id != self.selected_attachment_id
         ]
         editor = self.query_one("#prompt-editor", TextArea)
-        text = _remove_token_occurrences(editor.text, removed.editor_token)
+        text = remove_token_occurrences(editor.text, removed.editor_token, previous_attachments)
         self.draft.text = text
         editor.load_text(text)
         self.selected_attachment_id = None

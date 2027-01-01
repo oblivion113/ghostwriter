@@ -6,8 +6,8 @@ import pytest
 from textual.widgets import Input
 
 from wellspring.app import WellspringApp
-from wellspring.rewrite.settings import ApiSettingsScreen
-from wellspring.settings_screens import SettingsMenu
+from wellspring.rewrite.screens import ApiSettingsScreen
+from wellspring.screens import SettingsMenu
 
 
 async def open_api_settings(pilot) -> None:

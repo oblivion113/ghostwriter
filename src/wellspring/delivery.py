@@ -1,14 +1,53 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
+import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from .model import Draft, serialize_draft
+from .model import Draft, atomic_write_text, serialize_draft
 
 # Claude Code and Antigravity invoke skills as /<name> rather than Pi's /skill:<name>.
 _SLASH_SKILL_CALLERS = frozenset({"Antigravity", "Claude Code"})
 _SKILL_TOKEN = re.compile(r"(?<!\S)/skill:([a-z0-9][a-z0-9-]*)(?=$|\s)")
+
+
+def _clipboard_commands() -> Sequence[list[str]]:
+    if sys.platform == "darwin":
+        return (["pbcopy"],)
+    if sys.platform == "win32":
+        return (["clip"],)
+    return (
+        ["wl-copy"],
+        ["xclip", "-selection", "clipboard"],
+        ["xsel", "--clipboard", "--input"],
+    )
+
+
+def copy_to_system_clipboard(text: str) -> bool:
+    """Copy text to the OS clipboard using a native utility; return True on success."""
+    data = text.encode("utf-8")
+    for command in _clipboard_commands():
+        executable = shutil.which(command[0])
+        if executable is None:
+            continue
+        try:
+            result = subprocess.run(
+                [executable, *command[1:]],
+                input=data,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+                timeout=3,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if result.returncode == 0:
+            return True
+    return False
 
 
 def detect_editor_caller(edit_path: Path, explicit_caller: str | None = None) -> str:
@@ -66,7 +105,4 @@ class EditorSession:
         return text
 
     def write(self, text: str) -> None:
-        self.edit_path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.edit_path.with_name(f".{self.edit_path.name}.wellspring-tmp")
-        temporary.write_text(text, encoding="utf-8")
-        temporary.replace(self.edit_path)
+        atomic_write_text(self.edit_path, text, dir_mode=0o755, preserve_mode=True)

@@ -3,19 +3,16 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import shutil
 import sys
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+# Keep this module stdlib-only: ./scripts/setup runs it without syncing the project venv.
 _PI_EXTENSION = Path(__file__).with_name("wellspring-prompt.ts")
-_PI_LEGACY_WRAPPER = re.compile(
-    r"^# >>> (?:ghostwriter|wellspring) pi >>>\n.*?^# <<< (?:ghostwriter|wellspring) pi <<<$\n?",
-    re.MULTILINE | re.DOTALL,
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,29 +72,6 @@ def _default_antigravity_settings_path() -> Path:
     return Path.home() / ".gemini" / "antigravity-cli" / "settings.json"
 
 
-def _detect_shell_name(shell: str | None = None) -> str:
-    raw = (shell or os.environ.get("SHELL", "")).strip()
-    name = Path(raw).name.lower() if raw else ""
-    if name in {"zsh", "bash", "fish"}:
-        return name
-    return "zsh" if sys.platform == "darwin" else "bash"
-
-
-def _default_shell_profile_path(shell_name: str) -> Path:
-    home = Path.home()
-    if shell_name == "zsh":
-        zdotdir = os.environ.get("ZDOTDIR", "").strip()
-        base = Path(zdotdir).expanduser() if zdotdir else home
-        return base / ".zshrc"
-    if shell_name == "fish":
-        return home / ".config" / "fish" / "config.fish"
-    if shell_name == "bash":
-        if sys.platform == "darwin" and (home / ".bash_profile").exists() and not (home / ".bashrc").exists():
-            return home / ".bash_profile"
-        return home / ".bashrc"
-    return home / ".profile"
-
-
 def _atomic_write_text(
     path: Path,
     content: str,
@@ -105,26 +79,31 @@ def _atomic_write_text(
     default_mode: int = 0o600,
     preserve_mode: bool = True,
 ) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     mode = default_mode
     if preserve_mode:
         try:
             mode = path.stat().st_mode & 0o777
         except OSError:
             pass
-    temporary = path.with_name(f".{path.name}.tmp-{os.getpid()}")
-    temporary.write_text(content, encoding="utf-8")
-    os.chmod(temporary, mode)
-    temporary.replace(path)
+    descriptor, filename = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.tmp-")
+    temporary = Path(filename)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(content)
+        if mode != 0o600:
+            os.chmod(temporary, mode)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
-def _atomic_write_json(path: Path, data: dict[str, object]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+def _atomic_write_json(path: Path, data: dict[str, object], *, preserve_mode: bool = False) -> None:
     _atomic_write_text(
         path,
         json.dumps(data, indent=2, ensure_ascii=False) + "\n",
         default_mode=0o600,
-        preserve_mode=False,
+        preserve_mode=preserve_mode,
     )
 
 
@@ -149,34 +128,9 @@ class PiIntegration:
     name = "Pi (Ctrl+G)"
     summary = "Open Wellspring on Ctrl+G only in Pi's main prompt, leaving other editors unchanged."
 
-    def __init__(
-        self,
-        *,
-        profile_path: Path | None = None,
-        shell: str | None = None,
-        agent_dir: Path | None = None,
-    ) -> None:
-        self.profile_path = (
-            profile_path.expanduser()
-            if profile_path is not None
-            else _default_shell_profile_path(_detect_shell_name(shell))
-        )
+    def __init__(self, *, agent_dir: Path | None = None) -> None:
         self.agent_dir = (agent_dir or _default_pi_agent_dir()).expanduser()
         self.extension = self.agent_dir / "extensions" / _PI_EXTENSION.name
-
-    def _read_profile(self) -> str:
-        try:
-            return self.profile_path.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            return ""
-
-    def _remove_legacy_wrapper(self) -> str:
-        original = self._read_profile()
-        cleaned = _PI_LEGACY_WRAPPER.sub("", original)
-        if cleaned == original:
-            return "Restart Pi."
-        _atomic_write_text(self.profile_path.resolve(), cleaned, default_mode=0o644)
-        return f"Removed the wrapper from {self.profile_path}. Start Pi in a new terminal."
 
     def _owns_extension(self) -> bool:
         return (
@@ -192,17 +146,13 @@ class PiIntegration:
         except OSError:
             has_dir = False
         detected = pi_bin is not None or has_dir
-        legacy = detected and _PI_LEGACY_WRAPPER.search(self._read_profile()) is not None
-        configured = detected and not legacy and self._owns_extension()
+        configured = detected and self._owns_extension()
         if not detected:
             detail = "pi not found on PATH"
-        elif legacy:
-            detail = f"Enable to replace the legacy wrapper in {self.profile_path}."
         elif configured:
             detail = f"Configured in {self.extension}"
         else:
-            location = pi_bin or str(self.agent_dir)
-            detail = f"Found {location} (not configured)"
+            detail = f"Found {pi_bin or self.agent_dir} (not configured)"
         return HarnessStatus(
             id=self.id,
             name=self.name,
@@ -218,24 +168,17 @@ class PiIntegration:
                 raise FileExistsError(f"Refusing to overwrite {self.extension}; move it first.")
         else:
             _atomic_write_text(self.extension, _PI_EXTENSION.read_text(encoding="utf-8"))
-        return f"Configured Pi Ctrl+G in {self.extension}. {self._remove_legacy_wrapper()}"
+        return f"Configured Pi Ctrl+G in {self.extension}. Restart Pi."
 
     def unconfigure(self) -> str:
-        message = "No managed Pi extension found."
         if self._owns_extension():
             self.extension.unlink()
-            message = f"Removed {self.extension}."
-        return f"{message} {self._remove_legacy_wrapper()}"
+            return f"Removed {self.extension}. Restart Pi."
+        return "No managed Pi extension found."
 
 
 class AntigravityIntegration:
-    """Bind Antigravity CLI's Ctrl+G through "editor" in ~/.gemini/antigravity-cli/settings.json.
-
-    Antigravity CLI uses that single editor setting for prompts as well as /open, /keybindings,
-    artifacts, and project setup scripts. wellspring-agy opens only Antigravity prompt buffers
-    (antigravity-prompt-* / jetski-prompt-*) in Wellspring and passes everything else to the
-    regular editor ($EDITOR, otherwise vim/vi).
-    """
+    """Bind Antigravity CLI's Ctrl+G through "editor" in ~/.gemini/antigravity-cli/settings.json."""
 
     id = "antigravity"
     name = "Antigravity CLI (agy)"
@@ -277,8 +220,7 @@ class AntigravityIntegration:
         elif configured:
             detail = f"Configured in {self.settings_path}"
         else:
-            location = agy_bin or str(self.settings_path.parent)
-            detail = f"Found {location} (not configured)"
+            detail = f"Found {agy_bin or self.settings_path.parent} (not configured)"
         return HarnessStatus(
             id=self.id,
             name=self.name,
@@ -309,12 +251,7 @@ class AntigravityIntegration:
 
 
 class ClaudeCodeIntegration:
-    """Bind Claude Code's Ctrl+G through the "env" block of its user settings.
-
-    Claude Code applies this block to itself at startup and prefers VISUAL over EDITOR, so the
-    binding needs no shell wrapper. wellspring-claude passes files other than the prompt,
-    such as plans and CLAUDE.md from /memory, on to the regular editor.
-    """
+    """Bind Claude Code's Ctrl+G through the "env" block of its user settings."""
 
     id = "claude"
     name = "Claude Code (Ctrl+G)"
@@ -341,10 +278,7 @@ class ClaudeCodeIntegration:
 
     def _write(self, settings: dict[str, object]) -> None:
         # Resolve first so a settings file symlinked from a dotfiles repository stays a symlink.
-        _atomic_write_text(
-            self.settings_path.resolve(),
-            json.dumps(settings, indent=2, ensure_ascii=False) + "\n",
-        )
+        _atomic_write_json(self.settings_path.resolve(), settings, preserve_mode=True)
 
     @staticmethod
     def _is_wellspring_editor(env: dict[str, object]) -> bool:

@@ -8,24 +8,23 @@ import pytest
 from textual.widgets import Checkbox
 
 from wellspring.app import WellspringApp
-from wellspring.integration_screens import IntegrationsScreen
 from wellspring.integrations import (
     AntigravityIntegration,
     ClaudeCodeIntegration,
     HarnessStatus,
     PiIntegration,
 )
+from wellspring.screens import IntegrationsScreen
 
 
 def test_pi_installs_only_the_prompt_extension(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    profile = tmp_path / ".zshrc"
     agent_dir = tmp_path / "pi-agent"
     monkeypatch.setenv("PI_CODING_AGENT_DIR", str(agent_dir))
     agent_dir.mkdir()
     settings = agent_dir / "settings.json"
     original = '{"externalEditor": "code --wait"}'
     settings.write_text(original)
-    integration = PiIntegration(profile_path=profile)
+    integration = PiIntegration()
     extension = agent_dir / "extensions/wellspring-prompt.ts"
     assert integration.detect().detected and not integration.detect().configured
 
@@ -33,7 +32,6 @@ def test_pi_installs_only_the_prompt_extension(tmp_path: Path, monkeypatch: pyte
     integration.configure()
     assert integration.detect().configured
     assert '"app.editor.external"' in extension.read_text()
-    assert not profile.exists()
     assert settings.read_text() == original
 
     integration.unconfigure()
@@ -42,33 +40,11 @@ def test_pi_installs_only_the_prompt_extension(tmp_path: Path, monkeypatch: pyte
     assert settings.read_text() == original
 
 
-@pytest.mark.parametrize("action", ["configure", "unconfigure"])
-def test_pi_removes_only_the_legacy_wrapper(tmp_path: Path, action: str) -> None:
-    profile = tmp_path / ".zshrc"
-    target = tmp_path / "dotfiles"
-    profile.symlink_to(target)
-    before = 'export EDITOR="nvim"\n\n'
-    after = 'alias p="pi"\n'
-    wrapper = (
-        '# >>> ghostwriter pi >>>\npi() {\n'
-        '  VISUAL="ghostwriter-pi" EDITOR="ghostwriter-pi" command pi "$@"\n'
-        '}\n# <<< ghostwriter pi <<<\n'
-    )
-    target.write_text(before + wrapper + after)
-    integration = PiIntegration(profile_path=profile, agent_dir=tmp_path)
-    assert not integration.detect().configured
-    assert str(profile) in integration.detect().detail
-    getattr(integration, action)()
-    assert profile.is_symlink()
-    assert target.read_text() == before + after
-    assert integration.detect().configured == (action == "configure")
-
-
 def test_pi_leaves_foreign_extension_untouched(tmp_path: Path) -> None:
     extension = tmp_path / "extensions/wellspring-prompt.ts"
     extension.parent.mkdir()
     extension.write_text("// local extension\n")
-    integration = PiIntegration(profile_path=tmp_path / "config.fish", agent_dir=tmp_path)
+    integration = PiIntegration(agent_dir=tmp_path)
     assert not integration.detect().configured
     with pytest.raises(FileExistsError):
         integration.configure()

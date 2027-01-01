@@ -11,8 +11,7 @@ from textual.containers import Horizontal, HorizontalScroll, ScrollableContainer
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label
 
-from .model import Draft
-from .storage import DraftWorkspace
+from .model import Draft, DraftWorkspace
 
 MAX_DRAFT_TABS = 9
 

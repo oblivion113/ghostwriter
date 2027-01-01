@@ -174,16 +174,6 @@ THEMES_BY_NAME: dict[str, ThemePalette] = {palette.name: palette for palette in 
 DEFAULT_THEME = "obsidian-ink"
 UI_THEMES: tuple[str, ...] = tuple(palette.name for palette in THEME_PALETTES)
 
-# Map pre-redesign built-in Textual themes to their closest signature palette.
-LEGACY_THEME_MAP: dict[str, str] = {
-    "textual-dark": "obsidian-ink",
-    "gruvbox": "obsidian-ink",
-    "nord": "sumi-jade",
-    "tokyo-night": "sumi-jade",
-    "catppuccin-mocha": "velvet-plum",
-    "rose-pine-moon": "velvet-plum",
-}
-
 
 def get_palette(name: str) -> ThemePalette:
     return THEMES_BY_NAME.get(name, THEMES_BY_NAME[DEFAULT_THEME])

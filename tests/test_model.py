@@ -1,24 +1,22 @@
+from __future__ import annotations
+
+import json
 from pathlib import Path
 
-from wellspring.model import Attachment, Draft, refresh_attachment_editor_paths
+import pytest
 
-
-def test_version_one_draft_migrates_verbose_attachment_marker() -> None:
-    attachment = Attachment(
-        "file",
-        "/tmp/context.md",
-        id="abcdef1234567890",
-    )
-    restored = Draft.from_dict(
-        {
-            "version": 1,
-            "text": f"Review {attachment.legacy_editor_token}",
-            "attachments": [attachment.to_dict()],
-        }
-    )
-
-    assert restored.text == "Review @context.md"
-    assert restored.attachments[0].editor_token == "@context.md"
+from wellspring.model import (
+    Attachment,
+    Draft,
+    DraftStore,
+    count_attachment_references,
+    count_attachment_references_lines,
+    format_file_reference,
+    refresh_attachment_editor_paths,
+    remove_token_occurrences,
+    replace_attachment_token,
+    serialize_draft,
+)
 
 
 def test_attachment_editor_paths_follow_root_and_display_mode(tmp_path: Path) -> None:
@@ -45,46 +43,88 @@ def test_attachment_editor_paths_follow_root_and_display_mode(tmp_path: Path) ->
     )
 
 
-def test_version_three_folder_attachment_gains_directory_kind_and_slash(
-    tmp_path: Path,
-) -> None:
-    directory = tmp_path / "notes"
-    directory.mkdir()
+def test_counts_and_prefix_safe_mutations_never_corrupt_longer_markers() -> None:
+    folder = Attachment("directory", "/repo/src", id="dir1", editor_path="src/")
+    file_item = Attachment("file", "/repo/src/app.py", id="file1", editor_path="src/app.py")
+    attachments = [folder, file_item]
+    text = "Check @src/app.py\nand @src/ then @src/app.py"
 
-    restored = Draft.from_dict(
-        {
-            "version": 3,
-            "text": "Review @notes",
-            "attachments": [
-                {
-                    "kind": "file",
-                    "source_path": str(directory),
-                    "id": "abcdef1234567890",
-                }
-            ],
-        }
+    assert count_attachment_references(text, attachments) == {"dir1": 1, "file1": 2}
+    assert count_attachment_references_lines(text.splitlines(), attachments) == {
+        "dir1": 1,
+        "file1": 2,
+    }
+
+    # Replacing @src/ must not corrupt @src/app.py.
+    replaced = replace_attachment_token(text, attachments, "@src/", "@lib/")
+    assert replaced == "Check @src/app.py\nand @lib/ then @src/app.py"
+
+    # Removing @src/ must not touch @src/app.py and collapses the extra horizontal space.
+    removed = remove_token_occurrences(text, "@src/", attachments)
+    assert removed == "Check @src/app.py\nand then @src/app.py"
+    assert count_attachment_references(removed, attachments) == {"dir1": 0, "file1": 2}
+
+
+def test_serialize_draft_formats_inline_quoted_and_orphaned_attachments(tmp_path: Path) -> None:
+    spaced = tmp_path / "my notes.md"
+    orphan = tmp_path / "extra.py"
+    folder = tmp_path / "docs"
+    spaced.touch()
+    orphan.touch()
+    folder.mkdir()
+
+    draft = Draft(
+        text="Read @my notes.md and @docs/   ",
+        attachments=[
+            Attachment("file", str(spaced), editor_path="my notes.md"),
+            Attachment("directory", str(folder), editor_path="docs/"),
+            Attachment("file", str(orphan), editor_path="extra.py"),
+        ],
     )
 
-    assert restored.text == "Review @notes/"
-    assert restored.attachments[0].kind == "directory"
-    assert restored.attachments[0].display_name == "notes/"
-
-
-def test_version_two_draft_discards_staged_attachment_path() -> None:
-    restored = Draft.from_dict(
-        {
-            "version": 2,
-            "attachments": [
-                {
-                    "kind": "image",
-                    "source_path": "/private/source.png",
-                    "injected_path": "/cache/hash.png",
-                    "id": "abcdef1234567890",
-                }
-            ],
-        }
+    assert serialize_draft(draft, tmp_path) == (
+        'Read @"my notes.md" and @docs/\n\nReferenced attachments:\n- @extra.py'
     )
 
-    assert restored.to_dict()["version"] == 5
-    assert restored.attachments[0].source == Path("/private/source.png")
-    assert "injected_path" not in restored.attachments[0].to_dict()
+
+def test_format_file_reference_rejects_unsafe_characters(tmp_path: Path) -> None:
+    bad = tmp_path / 'bad"name.txt'
+    with pytest.raises(ValueError, match="cannot safely represent"):
+        format_file_reference(bad, tmp_path)
+
+
+def test_draft_store_round_trip(tmp_path: Path) -> None:
+    store = DraftStore(tmp_path / "state" / "draft.json")
+    draft = Draft(
+        text="hello",
+        attachments=[Attachment("file", "/tmp/source", editor_path="/tmp/source")],
+        revision=4,
+    )
+
+    store.save(draft)
+    restored = store.load()
+
+    assert restored.to_dict() == draft.to_dict()
+    assert store.path.stat().st_mode & 0o777 == 0o600
+
+
+def test_single_draft_loads_into_workspace_tabs_and_recovers_corrupt_json(tmp_path: Path) -> None:
+    store = DraftStore(tmp_path / "draft.json")
+    original = Draft(text="@notes", attachments=[Attachment("file", "/tmp/notes")])
+    single = original.to_dict()
+    single.pop("title")
+    store.path.write_text(json.dumps(single), encoding="utf-8")
+
+    workspace = store.load_workspace()
+    assert workspace.drafts == [original]
+
+    workspace.drafts.append(Draft(text="second", title="Notes"))
+    workspace.active = 1
+    store.save_workspace(workspace)
+    assert store.load_workspace() == workspace
+    assert store.load().text == "second"
+
+    store.path.write_text("{corrupt", encoding="utf-8")
+    recovered = store.load_workspace()
+    assert len(recovered.drafts) == 1 and recovered.drafts[0].text == ""
+    assert list(tmp_path.glob("draft.broken-*.json"))

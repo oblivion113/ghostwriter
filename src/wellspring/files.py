@@ -3,15 +3,16 @@ from __future__ import annotations
 import fnmatch
 import heapq
 import os
+import select
 import shutil
 import stat
 import subprocess
+import sys
+import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
-
-from .system_search import search_system_file_index
 
 FileIndexer = Literal["auto", "fd", "rg", "python"]
 FILE_INDEXERS: tuple[FileIndexer, ...] = ("auto", "fd", "rg", "python")
@@ -97,10 +98,7 @@ def _resolve_excluded_paths(exclude_paths: Iterable[Path]) -> tuple[Path, ...]:
 
 
 def _is_path_excluded(candidate: Path, excluded_paths: Sequence[Path]) -> bool:
-    for excluded in excluded_paths:
-        if candidate == excluded or candidate.is_relative_to(excluded):
-            return True
-    return False
+    return any(candidate == excluded or candidate.is_relative_to(excluded) for excluded in excluded_paths)
 
 
 def _matches_exclude_patterns(relative: str, patterns: Sequence[str]) -> bool:
@@ -108,10 +106,10 @@ def _matches_exclude_patterns(relative: str, patterns: Sequence[str]) -> bool:
         return False
     stripped = relative.rstrip("/")
     basename = stripped.rsplit("/", 1)[-1]
-    for pattern in patterns:
-        if fnmatch.fnmatchcase(stripped, pattern) or fnmatch.fnmatchcase(basename, pattern):
-            return True
-    return False
+    return any(
+        fnmatch.fnmatchcase(stripped, pattern) or fnmatch.fnmatchcase(basename, pattern)
+        for pattern in patterns
+    )
 
 
 def _directory_priority_rank(relative: str, priority_directories: Sequence[str]) -> int:
@@ -143,8 +141,35 @@ def _format_scoped_label(root: Path, relative: str, *, is_primary: bool) -> str:
             prefix = resolved_root.as_posix()
     except (OSError, ValueError):
         prefix = root.as_posix()
-    prefix = prefix.rstrip("/")
-    return f"{prefix}/{relative}"
+    return f"{prefix.rstrip('/')}/{relative}"
+
+
+def _relative_excludes_for_root(root: Path, excluded_paths: Sequence[Path]) -> list[str]:
+    return [
+        excluded.relative_to(root).as_posix()
+        for excluded in excluded_paths
+        if excluded.is_relative_to(root) and excluded != root
+    ]
+
+
+def _append_common_cli_flags(
+    command: list[str],
+    *,
+    include_hidden: bool,
+    respect_gitignore: bool,
+    max_depth: int | None,
+    ignore_files: Iterable[Path],
+) -> None:
+    if not respect_gitignore:
+        command.append("--no-ignore-vcs")
+    if include_hidden:
+        command.append("--hidden")
+    if max_depth is not None:
+        command.extend(("--max-depth", str(max_depth)))
+    for ignore_file in ignore_files:
+        path = ignore_file.expanduser().resolve()
+        if path.is_file():
+            command.extend(("--ignore-file", str(path)))
 
 
 def build_file_index(
@@ -160,7 +185,7 @@ def build_file_index(
     max_results: int = MAX_INDEXED_FILES,
     indexer: FileIndexer = "auto",
 ) -> list[str]:
-    """Index project files with fd or rg, falling back to a fast os.scandir walk."""
+    """Index project files with fd or rg, falling back to an iterative os.scandir walk."""
     skipped = frozenset(skipped_directories)
     excluded_paths = _resolve_excluded_paths(exclude_paths)
     try:
@@ -211,14 +236,6 @@ def build_file_index(
     )
 
 
-def _relative_excludes_for_root(root: Path, excluded_paths: Sequence[Path]) -> list[str]:
-    relatives: list[str] = []
-    for excluded in excluded_paths:
-        if excluded.is_relative_to(root) and excluded != root:
-            relatives.append(excluded.relative_to(root).as_posix())
-    return relatives
-
-
 def _build_fd_index(
     root: Path,
     include_hidden: bool,
@@ -244,32 +261,23 @@ def _build_fd_index(
         "--strip-cwd-prefix=always",
         f"--max-results={max_results}",
     ]
-    if not respect_gitignore:
-        command.append("--no-ignore-vcs")
-    if include_hidden:
-        command.append("--hidden")
-    if max_depth is not None:
-        command.extend(("--max-depth", str(max_depth)))
+    _append_common_cli_flags(
+        command,
+        include_hidden=include_hidden,
+        respect_gitignore=respect_gitignore,
+        max_depth=max_depth,
+        ignore_files=ignore_files,
+    )
     for directory in sorted(skipped_directories):
         command.extend(("--exclude", directory))
     for pattern in exclude_patterns:
         command.extend(("--exclude", pattern))
     for rel_excluded in _relative_excludes_for_root(root, excluded_paths):
         command.extend(("--exclude", rel_excluded))
-    for ignore_file in ignore_files:
-        path = ignore_file.expanduser().resolve()
-        if path.is_file():
-            command.extend(("--ignore-file", str(path)))
     command.append(".")
 
     try:
-        result = subprocess.run(
-            command,
-            cwd=root,
-            capture_output=True,
-            check=False,
-            timeout=5,
-        )
+        result = subprocess.run(command, cwd=root, capture_output=True, check=False, timeout=5)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if result.returncode:
@@ -297,44 +305,33 @@ def _build_rg_index(
         return None
 
     command = [rg, "--files", "--null", "--color=never"]
-    if not respect_gitignore:
-        command.append("--no-ignore-vcs")
-    if include_hidden:
-        command.append("--hidden")
-    if max_depth is not None:
-        command.extend(("--max-depth", str(max_depth)))
+    _append_common_cli_flags(
+        command,
+        include_hidden=include_hidden,
+        respect_gitignore=respect_gitignore,
+        max_depth=max_depth,
+        ignore_files=ignore_files,
+    )
     for directory in sorted(skipped_directories):
         command.extend(("--glob", f"!{directory}/**", "--glob", f"!**/{directory}/**"))
     for pattern in exclude_patterns:
         command.extend(("--glob", f"!{pattern}"))
     for rel_excluded in _relative_excludes_for_root(root, excluded_paths):
         command.extend(("--glob", f"!{rel_excluded}/**", "--glob", f"!{rel_excluded}"))
-    for ignore_file in ignore_files:
-        path = ignore_file.expanduser().resolve()
-        if path.is_file():
-            command.extend(("--ignore-file", str(path)))
 
     try:
-        result = subprocess.run(
-            command,
-            cwd=root,
-            capture_output=True,
-            check=False,
-            timeout=5,
-        )
+        result = subprocess.run(command, cwd=root, capture_output=True, check=False, timeout=5)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if result.returncode not in {0, 1}:
         return None
 
-    raw_files = [
-        os.fsdecode(item).removeprefix("./")
-        for item in result.stdout.split(b"\0")
-        if item
-    ]
     seen_dirs: set[str] = set()
     entries: list[str] = []
-    for rel in raw_files:
+    for raw in result.stdout.split(b"\0"):
+        if not raw:
+            continue
+        rel = os.fsdecode(raw).removeprefix("./")
         if exclude_patterns and _matches_exclude_patterns(rel, exclude_patterns):
             continue
         # Synthesize parent directories so folder attachments work identically to fd.
@@ -364,9 +361,8 @@ def _build_python_index(
 ) -> list[str]:
     """Iterative os.scandir walker: faster and lower-allocation than os.walk + Path."""
     files: list[str] = []
-    root_str = str(root)
-    excluded_prefixes = tuple(str(path) for path in excluded_paths)
-    stack: list[tuple[str, str, int]] = [(root_str, "", 1)]
+    excluded_prefixes = frozenset(str(path) for path in excluded_paths)
+    stack: list[tuple[str, str, int]] = [(str(root), "", 1)]
 
     while stack and len(files) < max_results:
         current_dir, rel_prefix, depth = stack.pop()
@@ -386,9 +382,7 @@ def _build_python_index(
                         continue
                     rel_path = f"{rel_prefix}{name}"
                     if is_dir:
-                        if name in skipped_directories:
-                            continue
-                        if excluded_prefixes and entry.path in excluded_prefixes:
+                        if name in skipped_directories or entry.path in excluded_prefixes:
                             continue
                         dir_rel = f"{rel_path}/"
                         if exclude_patterns and _matches_exclude_patterns(dir_rel, exclude_patterns):
@@ -413,7 +407,6 @@ def _build_python_index(
             if len(files) >= max_results:
                 return files
 
-        # Push subdirectories in reverse order so DFS visits them alphabetically.
         for _, full_path, dir_rel in reversed(dir_entries):
             stack.append((full_path, dir_rel, depth + 1))
 
@@ -426,12 +419,11 @@ def _fuzzy_score(
     original_text: str,
     lower_name: str,
 ) -> int | None:
-    """Fast fzf-style subsequence scorer; lower score is better, None means no match."""
+    """Fast subsequence scorer; lower score is better, None means no match."""
     nlen = len(needle)
     if nlen == 0:
         return 0
 
-    # Fast C-level subsequence verification.
     first = needle[0]
     pos = lower_text.find(first)
     if pos < 0:
@@ -443,7 +435,6 @@ def _fuzzy_score(
             return 10
         return 40 + pos
 
-    # Prefer matching entirely inside basename when possible.
     name_start = len(lower_text) - len(lower_name)
     base_pos = lower_name.find(first)
     match_in_base = base_pos >= 0
@@ -462,7 +453,6 @@ def _fuzzy_score(
             if idx < 0:
                 return None
 
-    # Exact / prefix / contiguous substring fast-path bonuses.
     if lower_name == needle:
         return -1000
     if lower_name.startswith(needle):
@@ -476,9 +466,7 @@ def _fuzzy_score(
         boundary_bonus = -80 if (sub == 0 or lower_text[sub - 1] in _BOUNDARY_CHARS) else 0
         return -200 + boundary_bonus + sub + (len(lower_text) - nlen)
 
-    # Non-contiguous subsequence scoring: reward consecutive runs and word boundaries.
-    search_offset = name_start if match_in_base else 0
-    cursor = search_offset - 1
+    cursor = (name_start if match_in_base else 0) - 1
     first_match = -1
     last_match = -1
     prev_match = -2
@@ -511,16 +499,80 @@ def _fuzzy_score(
     return score + (span - nlen) * 2 + len(lower_text) // 4
 
 
+def _expand_direct_query(query: str) -> Path | None:
+    if not query.startswith(("/", "~")):
+        return None
+    try:
+        return Path(query).expanduser()
+    except (OSError, RuntimeError):
+        return None
+
+
+def complete_direct_path(
+    query: str,
+    *,
+    limit: int = 12,
+    include_hidden: bool = False,
+) -> list[FileCompletion] | None:
+    """Complete explicit / or ~ filesystem paths; return None for non-direct queries."""
+    expanded = _expand_direct_query(query)
+    if expanded is None:
+        return None
+    parent = expanded if query.endswith("/") else expanded.parent
+    prefix = "" if query.endswith("/") else expanded.name.lower()
+    try:
+        children: list[tuple[Path, bool]] = []
+        with os.scandir(parent) as entries:
+            for entry in entries:
+                if not include_hidden and entry.name.startswith("."):
+                    continue
+                if prefix and not entry.name.lower().startswith(prefix):
+                    continue
+                try:
+                    is_dir = entry.is_dir()
+                except OSError:
+                    continue
+                children.append((Path(entry.path), is_dir))
+    except OSError:
+        return []
+    children.sort(key=lambda item: (not item[1], item[0].name.lower()))
+    return [
+        FileCompletion(child, child.as_posix() + ("/" if is_directory else ""), is_directory)
+        for child, is_directory in children[:limit]
+    ]
+
+
 class FileSearchIndex:
     """Multi-scope, priority-aware in-memory file index for fast @ completions."""
 
-    __slots__ = ("_encoded_labels", "_label_lookup", "entries", "root")
+    __slots__ = ("entries", "root")
 
     def __init__(self, root: Path, entries: Sequence[IndexedFileEntry]) -> None:
         self.root = root
         self.entries = tuple(entries)
-        self._encoded_labels: bytes | None = None
-        self._label_lookup: dict[str, IndexedFileEntry] | None = None
+
+    @classmethod
+    def from_paths(
+        cls,
+        root: Path,
+        relatives: Sequence[str],
+        *,
+        priority_directories: Sequence[str] = (),
+    ) -> FileSearchIndex:
+        entries = [
+            IndexedFileEntry(
+                root=root,
+                relative=relative,
+                label=relative,
+                lower_label=relative.lower(),
+                lower_name=relative.rstrip("/").rsplit("/", 1)[-1].lower(),
+                is_directory=relative.endswith("/"),
+                scope_priority=0,
+                directory_priority=_directory_priority_rank(relative, priority_directories),
+            )
+            for relative in relatives
+        ]
+        return cls(root, entries)
 
     @classmethod
     def build(
@@ -552,8 +604,7 @@ class FileSearchIndex:
                 ordered_roots.append(resolved)
 
         entries: list[IndexedFileEntry] = []
-        deduplicate = len(ordered_roots) > 1
-        seen_paths: set[Path] | None = set() if deduplicate else None
+        seen_paths: set[Path] | None = set() if len(ordered_roots) > 1 else None
         for scope_priority, scope_root in enumerate(ordered_roots):
             is_primary = scope_priority == 0
             relatives = build_file_index(
@@ -576,21 +627,18 @@ class FileSearchIndex:
                     seen_paths.add(full_path)
                 is_dir = relative.endswith("/")
                 label = _format_scoped_label(scope_root, relative, is_primary=is_primary)
-                trimmed = relative.rstrip("/")
-                lower_name = trimmed.rsplit("/", 1)[-1].lower()
+                lower_label = label.lower()
+                lower_name = relative.rstrip("/").rsplit("/", 1)[-1].lower()
                 entries.append(
                     IndexedFileEntry(
                         root=scope_root,
                         relative=relative,
                         label=label,
-                        lower_label=label.lower(),
+                        lower_label=lower_label,
                         lower_name=lower_name,
                         is_directory=is_dir,
                         scope_priority=scope_priority,
-                        directory_priority=_directory_priority_rank(
-                            relative,
-                            priority_directories,
-                        ),
+                        directory_priority=_directory_priority_rank(relative, priority_directories),
                     )
                 )
         return cls(primary_root, entries)
@@ -605,25 +653,12 @@ class FileSearchIndex:
         *,
         limit: int = 12,
         include_hidden: bool = False,
-        fzf_options: Sequence[str] = (),
-        use_global_fzf_options: bool = True,
     ) -> list[FileCompletion]:
-        expanded = _expand_direct_query(query)
-        if expanded is not None:
-            return _complete_direct_path(expanded, query, limit=limit, include_hidden=include_hidden)
+        direct = complete_direct_path(query, limit=limit, include_hidden=include_hidden)
+        if direct is not None:
+            return direct
 
-        needle = query.removeprefix("./")
-        if fzf_options:
-            ranked = self._search_with_fzf(
-                needle,
-                fzf_options=fzf_options,
-                use_global_options=use_global_fzf_options,
-                limit=limit,
-            )
-            if ranked is not None:
-                return ranked
-
-        lowered_needle = needle.lower()
+        lowered_needle = query.removeprefix("./").lower()
         if not lowered_needle:
             ordered = heapq.nsmallest(
                 limit,
@@ -642,12 +677,7 @@ class FileSearchIndex:
 
         scored: list[tuple[int, int, int, int, str, IndexedFileEntry]] = []
         for entry in self.entries:
-            score = _fuzzy_score(
-                lowered_needle,
-                entry.lower_label,
-                entry.label,
-                entry.lower_name,
-            )
+            score = _fuzzy_score(lowered_needle, entry.lower_label, entry.label, entry.lower_name)
             if score is None:
                 continue
             scored.append(
@@ -666,76 +696,6 @@ class FileSearchIndex:
             for *_, entry in top
         ]
 
-    def _search_with_fzf(
-        self,
-        needle: str,
-        *,
-        fzf_options: Sequence[str],
-        use_global_options: bool,
-        limit: int,
-    ) -> list[FileCompletion] | None:
-        if not self.entries:
-            return []
-        if self._encoded_labels is None:
-            self._encoded_labels = (
-                b"\0".join(os.fsencode(entry.label) for entry in self.entries) + b"\0"
-            )
-            self._label_lookup = {entry.label: entry for entry in self.entries}
-        matched_labels = _rank_with_fzf_bytes(
-            needle,
-            self._encoded_labels,
-            self._label_lookup or {},
-            fzf_options=fzf_options,
-            use_global_options=use_global_options,
-            limit=limit,
-            scopes=self._label_lookup if self.entries[-1].scope_priority else None,
-        )
-        if matched_labels is None or self._label_lookup is None:
-            return None
-        return [
-            FileCompletion(
-                self._label_lookup[label].root / self._label_lookup[label].relative,
-                label,
-                self._label_lookup[label].is_directory,
-            )
-            for label in matched_labels
-        ]
-
-
-def _complete_direct_path(
-    expanded: Path,
-    query: str,
-    *,
-    limit: int,
-    include_hidden: bool,
-) -> list[FileCompletion]:
-    parent = expanded if query.endswith("/") else expanded.parent
-    prefix = "" if query.endswith("/") else expanded.name.lower()
-    try:
-        children: list[tuple[Path, bool]] = []
-        with os.scandir(parent) as entries:
-            for entry in entries:
-                if not include_hidden and entry.name.startswith("."):
-                    continue
-                if prefix and not entry.name.lower().startswith(prefix):
-                    continue
-                try:
-                    is_dir = entry.is_dir()
-                except OSError:
-                    continue
-                children.append((Path(entry.path), is_dir))
-    except OSError:
-        return []
-    children.sort(key=lambda item: (not item[1], item[0].name.lower()))
-    return [
-        FileCompletion(
-            child,
-            child.as_posix() + ("/" if is_directory else ""),
-            is_directory,
-        )
-        for child, is_directory in children[:limit]
-    ]
-
 
 def find_file_completions(
     root: Path,
@@ -744,60 +704,16 @@ def find_file_completions(
     *,
     limit: int = 12,
     include_hidden: bool = False,
-    fzf_options: Sequence[str] = (),
-    use_global_fzf_options: bool = True,
     priority_directories: Sequence[str] = (),
 ) -> list[FileCompletion]:
-    expanded = _expand_direct_query(query)
-    if expanded is not None:
-        return _complete_direct_path(expanded, query, limit=limit, include_hidden=include_hidden)
-
-    needle = query.removeprefix("./")
-    fuzzy_matches = _rank_with_fzf(
-        needle,
+    direct = complete_direct_path(query, limit=limit, include_hidden=include_hidden)
+    if direct is not None:
+        return direct
+    return FileSearchIndex.from_paths(
+        root,
         indexed_files,
-        fzf_options=fzf_options,
-        use_global_options=use_global_fzf_options,
-        limit=limit,
-    )
-    if fuzzy_matches is not None:
-        return [
-            FileCompletion(root / relative, relative, relative.endswith("/"))
-            for relative in fuzzy_matches
-        ]
-
-    lowered_needle = needle.lower()
-
-    def ranked_candidates() -> Iterable[tuple[int, int, int, str]]:
-        for relative in indexed_files:
-            trimmed = relative.rstrip("/")
-            name = trimmed.rsplit("/", 1)[-1].lower()
-            lowered = relative.lower()
-            score = _fuzzy_score(lowered_needle, lowered, relative, name)
-            if score is None:
-                continue
-            dir_rank = _directory_priority_rank(relative, priority_directories)
-            yield dir_rank, score, len(relative), relative
-
-    ranked = heapq.nsmallest(
-        limit,
-        ranked_candidates(),
-        key=lambda item: (item[0], item[1], item[2], item[3].lower()),
-    )
-    return [
-        FileCompletion(root / relative, relative, relative.endswith("/"))
-        for _, _, _, relative in ranked
-    ]
-
-
-def _expand_direct_query(query: str) -> Path | None:
-    if not query.startswith(("/", "~")):
-        return None
-    try:
-        return Path(query).expanduser()
-    except (OSError, RuntimeError):
-        # An incomplete or mistyped user expression such as `~.` is still editable.
-        return None
+        priority_directories=priority_directories,
+    ).search(query, limit=limit, include_hidden=include_hidden)
 
 
 def can_search_system_files(query: str) -> bool:
@@ -807,6 +723,106 @@ def can_search_system_files(query: str) -> bool:
         and "/" not in query
         and "\\" not in query
     )
+
+
+def read_null_delimited_process(
+    command: Sequence[str],
+    *,
+    limit: int,
+    timeout: float,
+    cancelled: Callable[[], bool] | None = None,
+) -> list[str]:
+    """Read bounded NUL-delimited process output and terminate promptly when stale."""
+    try:
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return []
+    if process.stdout is None:
+        process.kill()
+        return []
+
+    deadline = time.monotonic() + timeout
+    buffer = bytearray()
+    paths: list[str] = []
+    stopped_early = False
+    reached_eof = False
+    was_cancelled = False
+    try:
+        while len(paths) < limit:
+            if cancelled is not None and cancelled():
+                was_cancelled = True
+                stopped_early = True
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                stopped_early = True
+                break
+            readable, _, _ = select.select([process.stdout], [], [], min(0.05, remaining))
+            if not readable:
+                continue
+            chunk = os.read(process.stdout.fileno(), 64 * 1024)
+            if not chunk:
+                reached_eof = True
+                break
+            buffer.extend(chunk)
+            items = bytes(buffer).split(b"\0")
+            buffer = bytearray(items.pop())
+            remaining_slots = limit - len(paths)
+            paths.extend(os.fsdecode(item) for item in items[:remaining_slots] if item)
+        if len(paths) >= limit:
+            stopped_early = True
+    except (OSError, ValueError):
+        return []
+    finally:
+        if process.poll() is None:
+            if was_cancelled:
+                process.kill()
+            elif reached_eof:
+                try:
+                    process.wait(timeout=0.1)
+                except subprocess.TimeoutExpired:
+                    process.terminate()
+            else:
+                process.terminate()
+            if process.poll() is None:
+                try:
+                    process.wait(timeout=0.1)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
+    if was_cancelled or (not stopped_early and process.returncode):
+        return []
+    return paths
+
+
+def search_system_file_index(
+    query: str,
+    *,
+    limit: int,
+    timeout: float,
+    roots: Sequence[Path] = (),
+    cancelled: Callable[[], bool] | None = None,
+) -> list[str]:
+    """Query the platform file index (mdfind / locate) and return bounded, NUL-safe paths."""
+    if sys.platform == "darwin" and (mdfind := shutil.which("mdfind")) is not None:
+        command = [mdfind, "-0"]
+        scoped_roots = [
+            str(root.expanduser().resolve())
+            for root in roots
+            if root.expanduser().exists()
+        ]
+        if scoped_roots:
+            for root in scoped_roots:
+                command.extend(("-onlyin", root))
+        else:
+            command.extend(("-onlyin", str(Path.home())))
+        command.extend(("-name", query))
+    elif os.name != "nt" and (locate := shutil.which("locate")) is not None:
+        command = [locate, "-0", "-i", "--", query]
+    else:
+        return []
+    return read_null_delimited_process(command, limit=limit, timeout=timeout, cancelled=cancelled)
 
 
 def find_system_file_completions(
@@ -819,8 +835,6 @@ def find_system_file_completions(
     exclude_patterns: Sequence[str] = (),
     exclude_paths: Iterable[Path] = (),
     system_search_roots: Sequence[Path] = (),
-    fzf_options: Sequence[str] = (),
-    use_global_fzf_options: bool = True,
     cancelled: Callable[[], bool] | None = None,
 ) -> list[FileCompletion]:
     """Find paths outside the project through the operating system's file index."""
@@ -839,12 +853,13 @@ def find_system_file_completions(
     skipped = frozenset(skipped_directories)
     candidates: list[str] = []
     seen: set[str] = set()
-    root_prefix = str(root).rstrip("/") + "/"
+    root_str = str(root)
+    root_prefix = root_str.rstrip("/") + "/"
     for raw_path in raw_paths:
         if not raw_path.startswith("/") or raw_path in seen:
             continue
         seen.add(raw_path)
-        if raw_path == str(root) or raw_path.startswith(root_prefix):
+        if raw_path == root_str or raw_path.startswith(root_prefix):
             continue
         parts = raw_path.split("/")[1:]
         if any(part in skipped for part in parts):
@@ -861,30 +876,19 @@ def find_system_file_completions(
 
     if cancelled is not None and cancelled():
         return []
-    if fzf_options:
-        ranked = _rank_with_fzf(
-            query,
-            candidates,
-            fzf_options=fzf_options,
-            use_global_options=use_global_fzf_options,
-            limit=limit * 4,
-        )
-    else:
-        ranked = None
-    if ranked is None:
-        lowered_query = query.lower()
-        scored_system: list[tuple[int, int, str]] = []
-        for raw_path in candidates:
-            trimmed = raw_path.rstrip("/")
-            name = trimmed.rsplit("/", 1)[-1].lower()
-            score = _fuzzy_score(lowered_query, raw_path.lower(), raw_path, name)
-            if score is not None:
-                scored_system.append((score, len(raw_path), raw_path))
-        ranked = [
-            item[2]
-            for item in heapq.nsmallest(limit * 4, scored_system, key=lambda item: (item[0], item[1]))
-        ]
-    paths = candidates if not ranked else ranked
+    lowered_query = query.lower()
+    scored_system: list[tuple[int, int, str]] = []
+    for raw_path in candidates:
+        trimmed = raw_path.rstrip("/")
+        name = trimmed.rsplit("/", 1)[-1].lower()
+        score = _fuzzy_score(lowered_query, raw_path.lower(), raw_path, name)
+        if score is not None:
+            scored_system.append((score, len(raw_path), raw_path))
+    ranked = [
+        item[2]
+        for item in heapq.nsmallest(limit * 4, scored_system, key=lambda item: (item[0], item[1]))
+    ]
+    paths = ranked or candidates
     completions: list[FileCompletion] = []
     for raw_path in paths:
         path = Path(raw_path)
@@ -896,108 +900,11 @@ def find_system_file_completions(
         if not is_directory and not stat.S_ISREG(mode):
             continue
         completions.append(
-            FileCompletion(
-                path,
-                path.as_posix() + ("/" if is_directory else ""),
-                is_directory,
-            )
+            FileCompletion(path, path.as_posix() + ("/" if is_directory else ""), is_directory)
         )
         if len(completions) >= limit:
             break
     return completions
-
-
-def _rank_with_fzf_bytes(
-    query: str,
-    source: bytes,
-    allowed: Iterable[str],
-    *,
-    scopes: dict[str, IndexedFileEntry] | None = None,
-    fzf_options: Sequence[str],
-    use_global_options: bool,
-    limit: int,
-) -> list[str] | None:
-    fzf = shutil.which("fzf")
-    if fzf is None:
-        return None
-    if not source:
-        return []
-
-    command = [
-        fzf,
-        *fzf_options,
-        f"--filter={query}",
-        "--scheme=path",
-        "--tiebreak=pathname,index",
-        "--read0",
-        "--print0",
-        "--no-multi-line",
-    ]
-    environment = os.environ.copy()
-    if not use_global_options:
-        environment.pop("FZF_DEFAULT_OPTS", None)
-        environment.pop("FZF_DEFAULT_OPTS_FILE", None)
-    try:
-        result = subprocess.run(
-            command,
-            input=source,
-            capture_output=True,
-            check=False,
-            env=environment,
-            timeout=2,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if result.returncode not in {0, 1}:
-        return None
-
-    allowed_set = allowed if isinstance(allowed, (frozenset, set, dict)) else frozenset(allowed)
-    matches: list[str] = []
-    secondary: dict[int, list[str]] = {}
-    start = 0
-    while len(matches) < limit:
-        end = result.stdout.find(b"\0", start)
-        if end < 0:
-            break
-        raw_match = result.stdout[start:end]
-        start = end + 1
-        if not raw_match:
-            continue
-        relative = os.fsdecode(raw_match)
-        if relative not in allowed_set:
-            continue
-        if scopes and (priority := scopes[relative].scope_priority):
-            bucket = secondary.setdefault(priority, [])
-            if len(bucket) < limit:
-                bucket.append(relative)
-        else:
-            matches.append(relative)
-    for priority in sorted(secondary):
-        matches.extend(secondary[priority][:limit - len(matches)])
-        if len(matches) == limit:
-            break
-    return matches
-
-
-def _rank_with_fzf(
-    query: str,
-    relative_paths: Sequence[str],
-    *,
-    fzf_options: Sequence[str],
-    use_global_options: bool,
-    limit: int,
-) -> list[str] | None:
-    if not relative_paths:
-        return [] if shutil.which("fzf") is not None else None
-    source = b"\0".join(os.fsencode(relative) for relative in relative_paths) + b"\0"
-    return _rank_with_fzf_bytes(
-        query,
-        source,
-        frozenset(relative_paths),
-        fzf_options=fzf_options,
-        use_global_options=use_global_options,
-        limit=limit,
-    )
 
 
 def read_text_preview(path: Path) -> str | None:

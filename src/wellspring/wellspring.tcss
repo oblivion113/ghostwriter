@@ -518,19 +518,6 @@ PromptTextArea .prompt-template {
     align-vertical: middle;
 }
 
-#folder-path {
-    width: 1fr;
-    margin-right: 1;
-    background: $ws-workspace;
-    color: $ws-ink;
-    border: none;
-}
-
-#folder-path:focus {
-    background: $ws-panel-hover;
-    color: $ws-ink;
-}
-
 .short #actions {
     margin-top: 0;
 }
@@ -716,6 +703,8 @@ Select > SelectOverlay > .option-list--option-highlighted {
 #folder-path:focus,
 #folder-path:ansi,
 #folder-path:ansi:focus {
+    width: 1fr;
+    margin-right: 1;
     border: none !important;
     background: $ws-workspace;
     color: $ws-ink;
@@ -859,8 +848,14 @@ SettingsPopup.wellspring-suspended .settings-dialog {
     padding: 1 2;
 }
 
+#rewrite-config-dialog {
+    height: auto;
+    max-height: 95%;
+}
+
 #rewrite-review-dialog {
     width: 88;
+    height: 88%;
 }
 
 /* Skills & Prompts library */
@@ -945,11 +940,6 @@ FileTreeScreen .dialog-actions {
 
 /* Integrations and Rewrite dialogs */
 
-#rewrite-config-dialog {
-    height: auto;
-    max-height: 95%;
-}
-
 .integration-checkbox {
     height: 1;
     margin-top: 1;
@@ -970,10 +960,6 @@ FileTreeScreen .dialog-actions {
     padding: 1 2;
     margin-top: 1;
     margin-bottom: 1;
-}
-
-#rewrite-review-dialog {
-    height: 88%;
 }
 
 .dialog-title {
@@ -1067,8 +1053,14 @@ Screen.stacked #workspace {
     layout: vertical;
 }
 
-Screen.stacked #editor-pane,
 Screen.stacked #side-pane {
+    width: 1fr;
+    min-width: 0;
+    padding-left: 0;
+    padding-top: 1;
+}
+
+Screen.stacked #editor-pane {
     width: 1fr;
     min-width: 0;
 }
@@ -1076,11 +1068,6 @@ Screen.stacked #side-pane {
 Screen.stacked #width-handle {
     width: 1fr;
     height: 1;
-}
-
-Screen.stacked #side-pane {
-    padding-left: 0;
-    padding-top: 1;
 }
 
 Screen.stacked #attachments {

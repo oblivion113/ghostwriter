@@ -6,10 +6,9 @@ import pytest
 
 from wellspring.app import WellspringApp
 from wellspring.config import RewriteApiConfig, RewriteConfig
-from wellspring.model import Draft
+from wellspring.model import Draft, DraftStore
 from wellspring.rewrite.screens import RewriteConfigScreen
 from wellspring.rewrite.service import RewriteOptions
-from wellspring.storage import DraftStore
 
 
 @pytest.mark.asyncio

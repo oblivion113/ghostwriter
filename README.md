@@ -22,8 +22,6 @@ Choose which CLIs should open Wellspring on `Ctrl+G`, then restart them. For sta
 
 Pi uses an extension that listens for the shortcut only in the main prompt. Claude Code and Antigravity CLI each use one editor setting for several actions. Their integrations recognize prompt files and pass everything else, including plans and configuration files, to your regular editor (`$EDITOR` when set).
 
-If you used the old Pi integration, run `./scripts/setup --with pi` and start Pi in a **new terminal**. Setup removes the old `pi()` shell function, but an open shell still remembers it. If you set `EDITOR` or `VISUAL` to Wellspring by hand, remove those overrides too.
-
 To check or choose integrations without the setup menu:
 
 ```bash
@@ -36,7 +34,7 @@ If your shell can’t find `wellspring` after installation, run `uv tool update-
 
 ## Writing a prompt
 
-Type `@` to search for a file, folder, or image. You can reference the same file several times, then replace or remove every reference from the **Files** pane. This changes the prompt, never the files on disk. For large projects, installing [fd](https://github.com/sharkdp/fd) or [ripgrep](https://github.com/BurntSushi/ripgrep) speeds up indexing.
+Type `@` to search for a file, folder, or image. You can reference the same file several times, then replace or remove every reference from the **Attachments** pane. This changes the prompt, never the files on disk. For large projects, installing [fd](https://github.com/sharkdp/fd) or [ripgrep](https://github.com/BurntSushi/ripgrep) speeds up indexing.
 
 In Rex, Ghostty, or Kitty, select an image in **Attachments** to see a local thumbnail in **Preview**. Wellspring shows the first frame of animated images and skips files over 32 MiB or 25 megapixels. The preview stays off in tmux and screen. Set `WELLSPRING_IMAGE_PROTOCOL=none` to disable it, or `WELLSPRING_IMAGE_PROTOCOL=kitty` to try another compatible terminal.
 

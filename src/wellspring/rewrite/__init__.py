@@ -1,10 +1,16 @@
 from .api import ChatSession, RewriteApiError, create_shared_http_client
-from .placeholders import AttachmentProtector, PlaceholderIntegrityError
-from .service import RewriteOptions, RewriteSession
+from .service import (
+    AttachmentProtector,
+    PlaceholderBinding,
+    PlaceholderIntegrityError,
+    RewriteOptions,
+    RewriteSession,
+)
 
 __all__ = [
     "AttachmentProtector",
     "ChatSession",
+    "PlaceholderBinding",
     "PlaceholderIntegrityError",
     "RewriteApiError",
     "RewriteOptions",

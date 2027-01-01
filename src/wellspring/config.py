@@ -7,7 +7,6 @@ import shutil
 import string
 import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -22,8 +21,8 @@ from .files import (
     FileIndexer,
 )
 from .integrations import default_skill_directories
-from .model import PathDisplay
-from .themes import DEFAULT_THEME, LEGACY_THEME_MAP, UI_THEMES
+from .model import PathDisplay, atomic_write_text
+from .themes import DEFAULT_THEME, UI_THEMES
 
 CONFIG_VERSION = 1
 DEFAULT_PROMPT_TEMPLATE_DIRECTORY = user_config_path("wellspring") / "prompts"
@@ -55,6 +54,18 @@ DRAFT END"""
 _ALLOWED_PROMPT_FIELDS = {"instructions", "source_language", "target_language", "text"}
 
 
+def _validate_string_list(raw: object, label: str, *, kind: str) -> tuple[str, ...]:
+    if not isinstance(raw, list) or not all(
+        isinstance(item, str) and item.strip() and "\0" not in item for item in raw
+    ):
+        raise TypeError(f"{label} must be an array of {kind}")
+    return tuple(item.strip() for item in raw)
+
+
+def _validate_path_list(raw: object, label: str) -> tuple[Path, ...]:
+    return tuple(Path(item).expanduser() for item in _validate_string_list(raw, label, kind="paths"))
+
+
 @dataclass(frozen=True, slots=True)
 class RewriteApiConfig:
     base_url: str = "https://api.deepseek.com"
@@ -80,8 +91,6 @@ class RewriteApiConfig:
             if not isinstance(value, str) or any(ord(char) < 32 for char in value):
                 raise ValueError(f"rewrite.api.{key} must be a string without control characters")
             strings[key] = value.strip()
-        if strings["apiKeyEnv"] in {"DEEPSEEK_API_KEY", "GHOSTWRITER_API_KEY"}:
-            strings["apiKeyEnv"] = defaults.api_key_env
         try:
             url = urlsplit(strings["baseUrl"])
             port = url.port
@@ -200,11 +209,9 @@ class RewriteConfig:
 @dataclass(frozen=True, slots=True)
 class FileSearchConfig:
     include_hidden: bool = False
-    use_global_fzf_options: bool = True
     path_display: PathDisplay = "auto"
     skipped_directories: tuple[str, ...] = DEFAULT_SKIPPED_DIRECTORIES
     ignore_files: tuple[Path, ...] = ()
-    fzf_options: tuple[str, ...] = ()
     search_roots: tuple[Path, ...] = ()
     priority_directories: tuple[str, ...] = ()
     exclude_patterns: tuple[str, ...] = ()
@@ -221,30 +228,20 @@ class FileSearchConfig:
         if not isinstance(data, dict):
             raise TypeError("fileSearch must be an object")
         include_hidden = data.get("includeHidden", False)
-        use_global_options = data.get("useGlobalFzfOptions", True)
         path_display = data.get("pathDisplay", "auto")
-        skipped_data = data.get("skipDirectories", list(DEFAULT_SKIPPED_DIRECTORIES))
-        ignore_data = data.get("ignoreFiles", [])
-        options_data = data.get("fzfOptions", [])
-        search_roots_data = data.get("searchRoots", [])
-        priority_dirs_data = data.get("priorityDirectories", [])
-        exclude_patterns_data = data.get("excludePatterns", [])
-        exclude_paths_data = data.get("excludePaths", [])
         respect_gitignore = data.get("respectGitignore", False)
         max_depth = data.get("maxDepth", None)
         max_indexed_files = data.get("maxIndexedFiles", MAX_INDEXED_FILES)
         indexer = data.get("indexer", "auto")
         system_search = data.get("systemSearch", True)
-        system_roots_data = data.get("systemSearchRoots", [])
 
-        if not isinstance(include_hidden, bool):
-            raise TypeError("fileSearch.includeHidden must be true or false")
-        if not isinstance(use_global_options, bool):
-            raise TypeError("fileSearch.useGlobalFzfOptions must be true or false")
-        if not isinstance(respect_gitignore, bool):
-            raise TypeError("fileSearch.respectGitignore must be true or false")
-        if not isinstance(system_search, bool):
-            raise TypeError("fileSearch.systemSearch must be true or false")
+        for field_name, value in (
+            ("includeHidden", include_hidden),
+            ("respectGitignore", respect_gitignore),
+            ("systemSearch", system_search),
+        ):
+            if not isinstance(value, bool):
+                raise TypeError(f"fileSearch.{field_name} must be true or false")
         if path_display not in {"auto", "full"}:
             raise ValueError("fileSearch.pathDisplay must be 'auto' or 'full'")
         if indexer not in FILE_INDEXERS:
@@ -260,66 +257,51 @@ class FileSearchConfig:
         ):
             raise ValueError("fileSearch.maxIndexedFiles must be a positive integer")
 
-        if not isinstance(skipped_data, list) or not all(
-            isinstance(item, str) and item.strip() for item in skipped_data
-        ):
-            raise TypeError("fileSearch.skipDirectories must be an array of names")
-        skipped = tuple(item.strip() for item in skipped_data)
+        skipped = _validate_string_list(
+            data.get("skipDirectories", list(DEFAULT_SKIPPED_DIRECTORIES)),
+            "fileSearch.skipDirectories",
+            kind="names",
+        )
         if any("/" in item or "\\" in item for item in skipped):
             raise ValueError("fileSearch.skipDirectories entries must be directory names")
         if len(set(skipped)) != len(skipped):
             raise ValueError("fileSearch.skipDirectories entries must be unique")
 
-        for field_name, raw_list in (
-            ("ignoreFiles", ignore_data),
-            ("searchRoots", search_roots_data),
-            ("excludePaths", exclude_paths_data),
-            ("systemSearchRoots", system_roots_data),
-        ):
-            if not isinstance(raw_list, list) or not all(
-                isinstance(item, str) and item.strip() and "\0" not in item for item in raw_list
-            ):
-                raise TypeError(f"fileSearch.{field_name} must be an array of paths")
-
-        for field_name, raw_list in (
-            ("fzfOptions", options_data),
-            ("priorityDirectories", priority_dirs_data),
-            ("excludePatterns", exclude_patterns_data),
-        ):
-            if not isinstance(raw_list, list) or not all(
-                isinstance(item, str) and item.strip() and "\0" not in item for item in raw_list
-            ):
-                raise TypeError(f"fileSearch.{field_name} must be an array of non-empty strings")
-
         return cls(
             include_hidden=include_hidden,
-            use_global_fzf_options=use_global_options,
             path_display=path_display,
             skipped_directories=skipped,
-            ignore_files=tuple(Path(item.strip()).expanduser() for item in ignore_data),
-            fzf_options=tuple(item.strip() for item in options_data),
-            search_roots=tuple(Path(item.strip()).expanduser() for item in search_roots_data),
-            priority_directories=tuple(item.strip() for item in priority_dirs_data),
-            exclude_patterns=tuple(item.strip() for item in exclude_patterns_data),
-            exclude_paths=tuple(Path(item.strip()).expanduser() for item in exclude_paths_data),
+            ignore_files=_validate_path_list(data.get("ignoreFiles", []), "fileSearch.ignoreFiles"),
+            search_roots=_validate_path_list(data.get("searchRoots", []), "fileSearch.searchRoots"),
+            priority_directories=_validate_string_list(
+                data.get("priorityDirectories", []),
+                "fileSearch.priorityDirectories",
+                kind="non-empty strings",
+            ),
+            exclude_patterns=_validate_string_list(
+                data.get("excludePatterns", []),
+                "fileSearch.excludePatterns",
+                kind="non-empty strings",
+            ),
+            exclude_paths=_validate_path_list(
+                data.get("excludePaths", []), "fileSearch.excludePaths"
+            ),
             respect_gitignore=respect_gitignore,
             max_depth=max_depth,
             max_indexed_files=max_indexed_files,
             indexer=indexer,
             system_search=system_search,
-            system_search_roots=tuple(
-                Path(item.strip()).expanduser() for item in system_roots_data
+            system_search_roots=_validate_path_list(
+                data.get("systemSearchRoots", []), "fileSearch.systemSearchRoots"
             ),
         )
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "includeHidden": self.include_hidden,
-            "useGlobalFzfOptions": self.use_global_fzf_options,
             "pathDisplay": self.path_display,
             "skipDirectories": list(self.skipped_directories),
             "ignoreFiles": [str(path) for path in self.ignore_files],
-            "fzfOptions": list(self.fzf_options),
             "searchRoots": [str(path) for path in self.search_roots],
             "priorityDirectories": list(self.priority_directories),
             "excludePatterns": list(self.exclude_patterns),
@@ -359,8 +341,6 @@ class UIConfig:
         if not isinstance(data, dict):
             raise TypeError("ui must be an object")
         theme = data.get("theme", DEFAULT_THEME)
-        if isinstance(theme, str) and theme in LEGACY_THEME_MAP:
-            theme = LEGACY_THEME_MAP[theme]
         if not isinstance(theme, str) or theme not in UI_THEMES:
             raise ValueError(f"ui.theme must be one of: {', '.join(UI_THEMES)}")
         return cls(theme=theme)
@@ -385,16 +365,11 @@ class WellspringConfig:
         version = data.get("version", CONFIG_VERSION)
         if version != CONFIG_VERSION:
             raise ValueError(f"Unsupported Wellspring config version: {version!r}")
-        directories = data.get("skillDirectories", [str(p) for p in default_skill_directories()])
-        if not isinstance(directories, list) or not all(
-            isinstance(p, str) and p.strip() and "\0" not in p for p in directories
-        ):
-            raise TypeError("skillDirectories must be an array of paths")
+        raw_dirs = data.get("skillDirectories", [str(p) for p in default_skill_directories()])
+        skill_dirs = tuple(dict.fromkeys(_validate_path_list(raw_dirs, "skillDirectories")))
         return cls(
             version=CONFIG_VERSION,
-            skill_directories=tuple(
-                dict.fromkeys(Path(p.strip()).expanduser() for p in directories)
-            ),
+            skill_directories=skill_dirs,
             ui=UIConfig.from_dict(data.get("ui", {})),
             prompt_templates=PromptTemplateConfig.from_dict(data.get("promptTemplates", {})),
             file_search=FileSearchConfig.from_dict(data.get("fileSearch", {})),
@@ -503,14 +478,6 @@ class ConfigStore:
     def load(self) -> WellspringConfig:
         self.recovered_path = None
         default_prompts = self.path.parent / "prompts"
-        legacy = self.path.with_name("config.json")
-        if self.path.suffix == ".js" and not self.path.exists() and legacy.is_file():
-            try:
-                old = ConfigStore(legacy)._read()
-            except (TypeError, ValueError):
-                self.recovered_path = legacy
-            else:
-                self._write(old)
         try:
             data = self._read()
             needs_prompt_config = "promptTemplates" not in data
@@ -520,29 +487,8 @@ class ConfigStore:
                     "promptTemplates": {"directory": str(default_prompts)},
                 }
             config = self._validate(data)
-            rewrite_data = data.get("rewrite", {})
-            needs_api_config = (
-                "api" not in rewrite_data
-                or "systemPrompt" not in rewrite_data
-                or rewrite_data.get("api", {}).get("apiKeyEnv")
-                in {"DEEPSEEK_API_KEY", "GHOSTWRITER_API_KEY"}
-            )
-            if needs_api_config and any(
-                key in rewrite_data for key in ("agents", "keepRpcWarm", "defaultAgent")
-            ):
-                backup = self.path.with_suffix(f".pre-api{self.path.suffix}")
-                if not backup.exists():
-                    shutil.copyfile(self.path, backup)
-                    os.chmod(backup, 0o600)
-            if needs_prompt_config or needs_api_config or "skillDirectories" not in data:
+            if needs_prompt_config or "skillDirectories" not in data:
                 data.setdefault("skillDirectories", [str(p) for p in config.skill_directories])
-                if needs_api_config:
-                    updated = config.rewrite.to_dict()
-                    rewrite_data["api"] = {**rewrite_data.get("api", {}), **updated["api"]}
-                    rewrite_data.setdefault("systemPrompt", updated["systemPrompt"])
-                    for key in ("agents", "keepRpcWarm", "defaultAgent"):
-                        rewrite_data.pop(key, None)
-                    data["rewrite"] = rewrite_data
                 self._write(data)
             if needs_prompt_config:
                 self._create_prompt_directory(default_prompts)
@@ -571,15 +517,7 @@ class ConfigStore:
         self._write(config.to_dict())
 
     def _write(self, data: dict[str, Any]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         source = json.dumps(data, indent=2, ensure_ascii=False)
         if self.path.suffix == ".js":
             source = f"export default {source};"
-        descriptor, filename = tempfile.mkstemp(dir=self.path.parent)
-        temporary = Path(filename)
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                stream.write(source + "\n")
-            temporary.replace(self.path)
-        finally:
-            temporary.unlink(missing_ok=True)
+        atomic_write_text(self.path, source + "\n", mode=0o600)

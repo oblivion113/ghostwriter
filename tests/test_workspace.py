@@ -10,20 +10,18 @@ from textual.widgets.text_area import Selection
 
 from wellspring.app import WellspringApp
 from wellspring.config import ConfigStore
-from wellspring.file_screens import FileTreeScreen, FolderInput
 from wellspring.model import Draft
-from wellspring.prompt_screens import FolderSettingsScreen, PromptTemplateScreen
 from wellspring.rewrite import ChatSession
 from wellspring.rewrite.screens import ReviewDecision, RewriteReviewScreen
+from wellspring.screens import FileTreeScreen, FolderSettingsScreen, PromptTemplateScreen
+from wellspring.widgets import FolderInput
 
 
-def test_settings_migrate_and_preserve_other_keys(tmp_path: Path) -> None:
-    legacy = tmp_path / "config.json"
-    original = json.dumps({"ui": {"theme": "sumi-jade", "custom": 42}, "skillDirectories": []})
-    legacy.write_text(original)
+def test_settings_update_preserves_other_keys_and_rejects_code(tmp_path: Path) -> None:
     store = ConfigStore(tmp_path / "settings.js")
+    initial = json.dumps({"ui": {"theme": "sumi-jade", "custom": 42}, "skillDirectories": []})
+    store.path.write_text(f"export default {initial};\n", encoding="utf-8")
     assert store.load().ui.theme == "sumi-jade"
-    assert legacy.read_text() == original
     store.update({"ui.theme": "velvet-plum"})
     source = store.path.read_text().strip()
     assert source.startswith("export default ") and source.endswith(";")
@@ -235,6 +233,9 @@ async def test_selection_copy_rewrite_delete(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "wellspring.app.copy_to_system_clipboard", lambda text: not copied.append(text)
     )
+    monkeypatch.setattr(
+        "wellspring.widgets.copy_to_system_clipboard", lambda text: not copied.append(text)
+    )
     requests = []
 
     def reply(request):
@@ -334,6 +335,9 @@ async def test_mouse_selection_exposes_actions_without_selecting_all(monkeypatch
     copied = []
     monkeypatch.setattr(
         "wellspring.app.copy_to_system_clipboard", lambda text: not copied.append(text)
+    )
+    monkeypatch.setattr(
+        "wellspring.widgets.copy_to_system_clipboard", lambda text: not copied.append(text)
     )
     app = WellspringApp()
     app.draft = Draft(text="abc def ghi")

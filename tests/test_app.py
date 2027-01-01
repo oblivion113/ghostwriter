@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from textual import events
@@ -13,10 +12,8 @@ from textual.widgets import Input, OptionList, Static
 
 from wellspring.app import WellspringApp
 from wellspring.config import ConfigStore, PromptTemplateConfig, WellspringConfig
-from wellspring.model import Draft
-from wellspring.prompt_screens import PromptTemplateScreen
-from wellspring.settings_screens import KeymapScreen, SettingsMenu
-from wellspring.storage import DraftStore
+from wellspring.model import Draft, DraftStore
+from wellspring.screens import KeymapScreen, PromptTemplateScreen, SettingsMenu
 from wellspring.themes import get_palette
 
 
@@ -272,7 +269,7 @@ async def test_prompt_tab_indents_by_two_spaces_without_losing_focus(tmp_path: P
         # When completions are visible, Tab still accepts the match and Escape dismisses it.
         editor.load_text("@not")
         editor.cursor_location = (0, 4)
-        app._update_file_completions()
+        app._completions.update_files()
         await pilot.pause()
         assert app.query_one("#prompt-completions").display
 
@@ -281,7 +278,7 @@ async def test_prompt_tab_indents_by_two_spaces_without_losing_focus(tmp_path: P
         assert not app.query_one("#prompt-completions").display
         assert app.focused is editor
 
-        app._update_file_completions()
+        app._completions.update_files()
         await pilot.pause()
         await pilot.press("tab")
         await pilot.pause()
@@ -372,7 +369,7 @@ async def test_slash_completion_routes_to_skills_and_prompts(
 
         editor.load_text("/p")
         editor.cursor_location = (0, 2)
-        app._update_completions()
+        app._completions.update()
         assert options.option_count == 1
         assert options.options[0].prompt.plain.startswith("/prompt:")
         assert app._handle_completion_key("tab")
@@ -404,7 +401,7 @@ async def test_skill_completion_works_mid_prompt_and_styles_inserted_token(
         editor = app.query_one("#prompt-editor")
         editor.load_text("Explain this first, then /skill:blue")
         editor.cursor_location = (0, len(editor.text))
-        app._update_completions()
+        app._completions.update()
 
         options = app.query_one("#prompt-completions")
         assert options.display
@@ -452,7 +449,7 @@ async def test_prompt_template_completion_adds_reference_then_f3_expands_it(
         editor = app.query_one("#prompt-editor")
         editor.load_text("Before /prompt:rev after")
         editor.cursor_location = (0, len("Before /prompt:rev"))
-        app._update_completions()
+        app._completions.update()
 
         options = app.query_one("#prompt-completions")
         assert options.display
@@ -659,7 +656,7 @@ async def test_at_completion_attaches_project_file_with_relative_marker(tmp_path
         editor = app.query_one("#prompt-editor")
         editor.load_text("Review @cont")
         editor.cursor_location = (0, len(editor.text))
-        app._update_file_completions()
+        app._completions.update_files()
 
         assert app.query_one("#prompt-completions").display
         assert app._handle_completion_key("tab")
@@ -712,7 +709,7 @@ async def test_second_at_completion_works_on_the_same_line(tmp_path: Path) -> No
         app._add_attachment(first)
         editor = app.query_one("#prompt-editor")
         editor.insert("and @second")
-        app._update_file_completions()
+        app._completions.update_files()
 
         assert app.query_one("#prompt-completions").display
         assert app._handle_completion_key("tab")
@@ -736,8 +733,8 @@ async def test_system_file_search_is_debounced_while_typing(
         calls.append(query)
         return []
 
-    monkeypatch.setattr("wellspring.app.SYSTEM_COMPLETION_DEBOUNCE", 0.01)
-    monkeypatch.setattr("wellspring.app.find_system_file_completions", find_system)
+    monkeypatch.setattr("wellspring.completions.SYSTEM_COMPLETION_DEBOUNCE", 0.01)
+    monkeypatch.setattr("wellspring.completions.find_system_file_completions", find_system)
     app = WellspringApp()
     app.draft = Draft(text="")
     app.store = DraftStore(tmp_path / "draft.json")
@@ -749,7 +746,7 @@ async def test_system_file_search_is_debounced_while_typing(
         for query in ("bug", "bug1"):
             editor.load_text(f"@{query}")
             editor.cursor_location = (0, len(query) + 1)
-            app._update_file_completions()
+            app._completions.update_files()
         await asyncio.sleep(0.05)
 
         assert calls == ["bug1"]
@@ -769,7 +766,7 @@ async def test_at_completion_attaches_project_directory(tmp_path: Path) -> None:
         editor = app.query_one("#prompt-editor")
         editor.load_text("Review @reference")
         editor.cursor_location = (0, len(editor.text))
-        app._update_file_completions()
+        app._completions.update_files()
 
         assert app.query_one("#prompt-completions").display
         assert app._handle_completion_key("tab")
@@ -1003,7 +1000,7 @@ async def test_refresh_command_rebuilds_file_index(tmp_path: Path) -> None:
         editor = app.query_one("#prompt-editor")
         editor.load_text("@added-after")
         editor.cursor_location = (0, len(editor.text))
-        app._update_file_completions()
+        app._completions.update_files()
 
         options = app.query_one("#prompt-completions")
         assert options.display
@@ -1432,194 +1429,15 @@ async def test_antigravity_edit_mode_formats_only_prompt_buffers(
     assert edit_file.read_text(encoding="utf-8") == expected
 
 
-@pytest.mark.parametrize(
-    ("file", "editor", "available", "expected"),
-    [
-        ("/tmp/antigravity-prompt-1234.txt", "nvim", {"nvim", "vim", "vi"}, None),
-        ("/tmp/jetski-prompt-5678.txt", "nvim", {"nvim", "vim", "vi"}, None),
-        (
-            "/home/u/.gemini/antigravity-cli/keybindings.json",
-            "nvim",
-            {"nvim", "vim", "vi"},
-            ["/bin/nvim", "/home/u/.gemini/antigravity-cli/keybindings.json"],
-        ),
-        (
-            "/home/u/.gemini/antigravity-cli/brain/1/implementation_plan.md",
-            "code --wait",
-            {"code", "vim", "vi"},
-            ["/bin/code", "--wait", "/home/u/.gemini/antigravity-cli/brain/1/implementation_plan.md"],
-        ),
-        (
-            "/tmp/project-setup-1/setup.sh",
-            "",
-            {"vim", "vi"},
-            ["/bin/vim", "/tmp/project-setup-1/setup.sh"],
-        ),
-        (
-            "/repo/README.md",
-            "wellspring-agy",
-            {"vim", "vi"},
-            ["/bin/vim", "/repo/README.md"],
-        ),
-        (
-            "/repo/README.md",
-            "",
-            {"vi"},
-            ["/bin/vi", "/repo/README.md"],
-        ),
-    ],
-)
-def test_antigravity_entry_point_sends_only_prompts_to_wellspring(
-    monkeypatch: pytest.MonkeyPatch,
-    file: str,
-    editor: str,
-    available: set[str],
-    expected: list[str] | None,
-) -> None:
-    import wellspring
-
-    composed: list[str] = []
-    launched: list[list[str]] = []
-
-    def fake_run(command: list[str], *, check: bool) -> SimpleNamespace:
-        launched.append(command)
-        return SimpleNamespace(returncode=5)
-
-    monkeypatch.setenv("EDITOR", editor)
-    monkeypatch.setattr("wellspring.os.name", "posix")
-    monkeypatch.setattr("sys.argv", ["wellspring-agy", file])
-    monkeypatch.setattr(
-        "wellspring.shutil.which",
-        lambda name: f"/bin/{name}" if name in available else None,
-    )
-    monkeypatch.setattr("wellspring.subprocess.run", fake_run)
-    monkeypatch.setattr(
-        "wellspring._run_editor_wrapper", lambda prog, caller: composed.append(prog)
-    )
-
-    if expected is None:
-        wellspring.main_antigravity_edit()
-        assert composed == ["wellspring-agy"] and launched == []
-    else:
-        with pytest.raises(SystemExit) as exit_info:
-            wellspring.main_antigravity_edit()
-        assert exit_info.value.code == 5
-        assert composed == [] and launched == [expected]
-
-
-@pytest.mark.parametrize(
-    ("file", "editor", "expected"),
-    [
-        ("/tmp/claude-prompt-1.md", "nvim", None),
-        ("/cfg/plans/plan.md", "nvim", ["/bin/nvim", "/cfg/plans/plan.md"]),
-        ("/cfg/plans/plan.md", "", ["/bin/code", "-w", "/cfg/plans/plan.md"]),
-        ("/repo/CLAUDE.md", "nvim -p", ["/bin/nvim", "-p", "/repo/CLAUDE.md"]),
-        ("/repo/CLAUDE.md", "", ["/bin/code", "/repo/CLAUDE.md"]),
-        ("/repo/CLAUDE.md", "wellspring-claude", ["/bin/code", "/repo/CLAUDE.md"]),
-    ],
-)
-def test_claude_entry_point_sends_only_prompts_to_wellspring(
-    monkeypatch: pytest.MonkeyPatch, file: str, editor: str, expected: list[str] | None
-) -> None:
-    import wellspring
-
-    composed: list[str] = []
-    launched: list[list[str]] = []
-
-    def fake_run(command: list[str], *, check: bool) -> SimpleNamespace:
-        launched.append(command)
-        return SimpleNamespace(returncode=3)
-
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/cfg")
-    monkeypatch.setenv("EDITOR", editor)
-    monkeypatch.setattr("sys.argv", ["wellspring-claude", file])
-    monkeypatch.setattr("wellspring.shutil.which", lambda name: f"/bin/{name}")
-    monkeypatch.setattr("wellspring.subprocess.run", fake_run)
-    monkeypatch.setattr(
-        "wellspring._run_editor_wrapper", lambda prog, caller: composed.append(prog)
-    )
-
-    if expected is None:
-        wellspring.main_claude_edit()
-        assert composed == ["wellspring-claude"] and launched == []
-    else:
-        with pytest.raises(SystemExit) as exit_info:
-            wellspring.main_claude_edit()
-        assert exit_info.value.code == 3
-        assert composed == [] and launched == [expected]
-
-
-@pytest.mark.parametrize(
-    ("file", "editor", "expected"),
-    [
-        ("/tmp/pi-editor-abc123/prompt.md", "nvim", None),
-        ("/repo/prompt.md", "code --wait", ["/bin/code", "--wait"]),
-        ("/tmp/pi-editor-abc123/other.md", "nvim", ["/bin/nvim"]),
-        ("/repo/.git/COMMIT_EDITMSG", "wellspring-pi", ["/bin/nano"]),
-    ],
-)
-def test_pi_entry_point_protects_non_prompt_files_in_legacy_shells(
-    monkeypatch: pytest.MonkeyPatch, file: str, editor: str, expected: list[str] | None
-) -> None:
-    import wellspring
-
-    monkeypatch.setenv("EDITOR", editor)
-    monkeypatch.setattr("sys.argv", ["wellspring-pi", file])
-    monkeypatch.setattr("wellspring.shutil.which", lambda name: f"/bin/{name}")
-    composed = []
-    monkeypatch.setattr(
-        wellspring, "_run_editor_wrapper", lambda prog, caller: composed.append((prog, caller))
-    )
-
-    def fake_run(command: list[str], *, check: bool) -> SimpleNamespace:
-        assert expected is not None and command == [*expected, file]
-        return SimpleNamespace(returncode=4)
-
-    monkeypatch.setattr("wellspring.subprocess.run", fake_run)
-    if expected is None:
-        wellspring.main_pi_edit()
-        assert composed == [("wellspring-pi", "pi")]
-    else:
-        with pytest.raises(SystemExit) as exit_info:
-            wellspring.main_pi_edit()
-        assert exit_info.value.code == 4 and not composed
-
-
-def test_ensure_tty_stdio_rebinds_piped_stderr_to_stdout_tty(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from wellspring import _ensure_tty_stdio
-
-    duped: list[tuple[int, int]] = []
-    monkeypatch.setattr("wellspring.os.name", "posix")
-    monkeypatch.setattr("wellspring.os.isatty", lambda fd: fd in {0, 1})
-    monkeypatch.setattr("wellspring.os.dup2", lambda src, dst: duped.append((src, dst)))
-
-    class FakeStream:
-        def __init__(self, fd: int) -> None:
-            self._fd = fd
-
-        def fileno(self) -> int:
-            return self._fd
-
-    monkeypatch.setattr("wellspring.sys.__stdin__", FakeStream(0))
-    monkeypatch.setattr("wellspring.sys.__stdout__", FakeStream(1))
-    monkeypatch.setattr("wellspring.sys.__stderr__", FakeStream(2))
-
-    _ensure_tty_stdio()
-
-    assert duped == [(1, 2)]
-
-
 @pytest.mark.asyncio
 async def test_system_search_can_be_disabled_in_config(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[str] = []
-    monkeypatch.setattr("wellspring.app.SYSTEM_COMPLETION_DEBOUNCE", 0.01)
+    monkeypatch.setattr("wellspring.completions.SYSTEM_COMPLETION_DEBOUNCE", 0.01)
     monkeypatch.setattr(
-        "wellspring.app.find_system_file_completions",
+        "wellspring.completions.find_system_file_completions",
         lambda _root, query, **_kwargs: calls.append(query) or [],
     )
     config_store = ConfigStore(tmp_path / "config.json")
@@ -1634,32 +1452,7 @@ async def test_system_search_can_be_disabled_in_config(
         editor = app.query_one("#prompt-editor")
         editor.load_text("@longquery")
         editor.cursor_location = (0, len(editor.text))
-        app._update_file_completions()
+        app._completions.update_files()
         await asyncio.sleep(0.05)
 
         assert calls == []
-
-
-def test_app_import_defers_httpx_and_package_exports_app_lazily() -> None:
-    import subprocess
-    import sys
-
-    probe = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            (
-                "import sys, wellspring.config; "
-                "assert 'textual' not in sys.modules; "
-                "import wellspring.app; "
-                "assert 'httpx' not in sys.modules; "
-                "assert 'PIL' not in sys.modules; "
-                "from wellspring import WellspringApp; "
-                "assert WellspringApp is wellspring.app.WellspringApp"
-            ),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert probe.returncode == 0, probe.stderr

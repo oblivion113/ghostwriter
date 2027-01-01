@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -10,8 +11,11 @@ from wellspring.files import (
     FileCompletion,
     FileSearchIndex,
     build_file_index,
+    can_search_system_files,
+    complete_direct_path,
     find_file_completions,
     find_system_file_completions,
+    read_null_delimited_process,
     read_text_preview,
 )
 
@@ -80,50 +84,26 @@ def test_fd_index_requests_directories_and_bypasses_vcs_excludes(
     assert build_file_index(tmp_path) == ["src/", "src/app.py"]
 
 
-def test_fzf_ranks_non_contiguous_path_matches(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    source = tmp_path / "src" / "wellspring" / "app.py"
-    source.parent.mkdir(parents=True)
-    source.touch()
-
-    monkeypatch.setattr("wellspring.files.shutil.which", lambda name: f"/bin/{name}")
-
-    def fake_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
-        assert "--filter=wapp" in command
-        assert kwargs["input"] == b"src/wellspring/app.py\0"
-        return subprocess.CompletedProcess(command, 0, b"src/wellspring/app.py\0", b"")
-
-    monkeypatch.setattr("wellspring.files.subprocess.run", fake_run)
-
-    matches = find_file_completions(tmp_path, "wapp", ["src/wellspring/app.py"])
-
-    assert matches == [FileCompletion(source, "src/wellspring/app.py")]
-
-
-def test_fzf_preserves_files_folder_priority_before_limiting_results(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    folder = tmp_path / "files"
-    extra = tmp_path / "extra"
-    for root in (folder, extra):
-        root.mkdir()
-        (root / "match.md").touch()
-    index = FileSearchIndex.build(folder, search_roots=(extra,), indexer="python")
-    monkeypatch.setattr("wellspring.files.shutil.which", lambda name: "/bin/fzf")
-
-    def reversed_results(command, **kwargs):
-        labels = kwargs["input"].rstrip(b"\0").split(b"\0")
-        return subprocess.CompletedProcess(command, 0, b"\0".join(reversed(labels)) + b"\0")
-
-    monkeypatch.setattr("wellspring.files.subprocess.run", reversed_results)
-    result = index.search("match", fzf_options=("--exact",), limit=1)
-    assert [match.path for match in result] == [folder / "match.md"]
-
-
 def test_incomplete_home_query_remains_editable(tmp_path: Path) -> None:
     assert find_file_completions(tmp_path, "~.", []) == []
+
+
+def test_complete_direct_path_lists_matching_children(tmp_path: Path) -> None:
+    subdir = tmp_path / "sub"
+    subdir.mkdir()
+    (tmp_path / "alpha.md").touch()
+    (tmp_path / ".hidden").touch()
+
+    assert complete_direct_path("relative") is None
+    matches = complete_direct_path(f"{tmp_path}/")
+    assert matches == [
+        FileCompletion(subdir, f"{subdir.as_posix()}/", is_directory=True),
+        FileCompletion(tmp_path / "alpha.md", (tmp_path / "alpha.md").as_posix()),
+    ]
+    hidden_matches = complete_direct_path(f"{tmp_path}/.h", include_hidden=True)
+    assert hidden_matches == [
+        FileCompletion(tmp_path / ".hidden", (tmp_path / ".hidden").as_posix())
+    ]
 
 
 def test_file_completions_search_project_and_absolute_paths(tmp_path: Path) -> None:
@@ -133,11 +113,7 @@ def test_file_completions_search_project_and_absolute_paths(tmp_path: Path) -> N
     index = build_file_index(tmp_path)
 
     project_matches = find_file_completions(tmp_path, "candidate", index)
-    absolute_matches = find_file_completions(
-        tmp_path,
-        f"{source.parent}/cand",
-        index,
-    )
+    absolute_matches = find_file_completions(tmp_path, f"{source.parent}/cand", index)
 
     assert project_matches[0].path == source
     assert project_matches[0].label == "src/candidate_prompt.md"
@@ -152,6 +128,28 @@ def test_file_completions_return_project_directories(tmp_path: Path) -> None:
     matches = find_file_completions(tmp_path, "reference", index)
 
     assert matches[0] == FileCompletion(directory, "reference-notes/", is_directory=True)
+
+
+def test_can_search_system_files_thresholds() -> None:
+    assert not can_search_system_files("ab")
+    assert can_search_system_files("abc")
+    assert not can_search_system_files("/tmp/abc")
+    assert not can_search_system_files("~/abc")
+    assert not can_search_system_files("src/app")
+
+
+def test_process_reader_preserves_null_delimited_paths_and_limit() -> None:
+    paths = read_null_delimited_process(
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.stdout.buffer.write(b'first\\0second\\0third\\0')",
+        ],
+        limit=2,
+        timeout=1,
+    )
+
+    assert paths == ["first", "second"]
 
 
 def test_system_search_excludes_project_paths(
@@ -169,7 +167,6 @@ def test_system_search_excludes_project_paths(
         "wellspring.files.search_system_file_index",
         lambda _query, **_kwargs: [str(outside), str(inside)],
     )
-    monkeypatch.setattr("wellspring.files.shutil.which", lambda _name: None)
 
     matches = find_system_file_completions(project, "bug-report")
 
@@ -215,7 +212,7 @@ def test_file_search_index_respects_scope_priority_directory_priority_and_exclus
     assert index.search("bundle", limit=10) == []
 
 
-def test_file_search_index_fuzzy_matches_non_contiguous_without_fzf(
+def test_file_search_index_fuzzy_matches_non_contiguous_paths(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

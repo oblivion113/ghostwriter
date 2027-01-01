@@ -16,85 +16,79 @@ from wellspring.config import (
 
 
 def test_config_store_creates_editable_defaults(tmp_path: Path) -> None:
-    path = tmp_path / "config.json"
+    path = tmp_path / "settings.js"
 
     config = ConfigStore(path).load()
 
     assert path.is_file()
+    assert path.stat().st_mode & 0o777 == 0o600
     assert config.ui.theme == "obsidian-ink"
     assert config.prompt_templates.directory == tmp_path / "prompts"
     assert config.prompt_templates.directory.is_dir()
     assert config.file_search.include_hidden is False
-    assert config.file_search.use_global_fzf_options
     assert config.file_search.path_display == "auto"
     assert "node_modules" in config.file_search.skipped_directories
-    assert "promptTemplates" in path.read_text(encoding="utf-8")
-    assert "fileSearch" in path.read_text(encoding="utf-8")
+    source = path.read_text(encoding="utf-8")
+    assert source.startswith("export default ")
+    assert "promptTemplates" in source
+    assert "fileSearch" in source
     assert config.rewrite.api.base_url == "https://api.deepseek.com"
     assert config.rewrite.api.model == "deepseek-flash"
     assert config.rewrite.api.api_key_env == "WELLSPRING_API_KEY"
     assert config.rewrite.system_prompt
     assert config.rewrite.instructions == ""
-    assert "agents" not in json.loads(path.read_text(encoding="utf-8"))["rewrite"]
     assert "{text}" in config.rewrite.prompt
 
 
 def test_existing_config_is_updated_with_prompt_template_directory(
     tmp_path: Path,
 ) -> None:
-    path = tmp_path / "config.json"
-    path.write_text('{"version": 1}', encoding="utf-8")
+    path = tmp_path / "settings.js"
+    path.write_text('export default {"version": 1};\n', encoding="utf-8")
 
-    ConfigStore(path).load()
+    config = ConfigStore(path).load()
 
-    saved = json.loads(path.read_text(encoding="utf-8"))
-    prompt_directory = Path(saved["promptTemplates"]["directory"])
-    assert prompt_directory == tmp_path / "prompts"
-    assert prompt_directory.is_dir()
+    assert config.prompt_templates.directory == tmp_path / "prompts"
+    assert config.prompt_templates.directory.is_dir()
 
 
 def test_config_loads_api_languages_and_custom_prompt(tmp_path: Path) -> None:
-    path = tmp_path / "config.json"
-    path.write_text(
-        json.dumps(
-            {
-                "version": 1,
-                "ui": {"theme": "sumi-jade"},
-                "promptTemplates": {"directory": "~/.pi/agent/prompts"},
-                "fileSearch": {
-                    "includeHidden": True,
-                    "useGlobalFzfOptions": False,
-                    "pathDisplay": "full",
-                    "skipDirectories": ["node_modules", "__pycache__"],
-                    "ignoreFiles": ["~/.config/search/ignore"],
-                    "fzfOptions": ["--exact"],
-                },
-                "rewrite": {
-                    "api": {
-                        "baseUrl": "https://example.com/v1",
-                        "model": "custom-model",
-                        "apiKeyEnv": "CUSTOM_KEY",
-                        "maxOutputTokens": 4096,
-                    },
-                    "systemPrompt": "Custom system prompt",
-                    "targetLanguages": ["English", "French"],
-                    "defaultTargetLanguage": "French",
-                    "instructions": "Use a direct tone.",
-                    "prompt": "Write in {target_language}.\n{instructions}\n{text}",
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
+    path = tmp_path / "settings.js"
+    payload = {
+        "version": 1,
+        "ui": {"theme": "sumi-jade"},
+        "promptTemplates": {"directory": "~/.pi/agent/prompts"},
+        "fileSearch": {
+            "includeHidden": True,
+            "pathDisplay": "full",
+            "skipDirectories": ["node_modules", "__pycache__"],
+            "ignoreFiles": ["~/.config/search/ignore"],
+            # Unknown leftover keys from older configs should be tolerated cleanly.
+            "fzfOptions": ["--exact"],
+            "useGlobalFzfOptions": False,
+        },
+        "rewrite": {
+            "api": {
+                "baseUrl": "https://example.com/v1",
+                "model": "custom-model",
+                "apiKeyEnv": "CUSTOM_KEY",
+                "maxOutputTokens": 4096,
+            },
+            "systemPrompt": "Custom system prompt",
+            "targetLanguages": ["English", "French"],
+            "defaultTargetLanguage": "French",
+            "instructions": "Use a direct tone.",
+            "prompt": "Write in {target_language}.\n{instructions}\n{text}",
+        },
+    }
+    path.write_text(f"export default {json.dumps(payload)};\n", encoding="utf-8")
 
     config = ConfigStore(path).load()
 
     assert config.ui.theme == "sumi-jade"
     assert config.prompt_templates.directory == Path.home() / ".pi/agent/prompts"
     assert config.file_search.include_hidden
-    assert not config.file_search.use_global_fzf_options
     assert config.file_search.path_display == "full"
-    assert config.file_search.fzf_options == ("--exact",)
     assert config.file_search.ignore_files[0].is_absolute()
     assert config.rewrite.api.model == "custom-model"
     assert config.rewrite.api.max_output_tokens == 4096
@@ -103,34 +97,9 @@ def test_config_loads_api_languages_and_custom_prompt(tmp_path: Path) -> None:
     assert config.rewrite.instructions == "Use a direct tone."
 
 
-def test_legacy_pi_settings_are_replaced_with_direct_api_defaults() -> None:
-    config = WellspringConfig.from_dict(
-        {
-            "version": 1,
-            "rewrite": {
-                "agents": [
-                    {"name": "Fast", "provider": "anthropic", "model": "haiku"},
-                    {"name": "Plan", "provider": "agent-plan", "model": "ark-code-latest"},
-                ],
-                "defaultAgent": "Plan",
-                "targetLanguages": ["English"],
-            },
-        }
-    )
-
-    assert config.rewrite.api == RewriteApiConfig()
-    serialized = config.to_dict()["rewrite"]
-    assert "defaultAgent" not in serialized
-    assert "agents" not in serialized
-    assert "keepRpcWarm" not in serialized
-    assert serialized["targetLanguages"] == ["English"]
-
-
 def test_config_rejects_invalid_prompt_template_directory() -> None:
     with pytest.raises(TypeError, match="promptTemplates.directory"):
-        WellspringConfig.from_dict(
-            {"version": 1, "promptTemplates": {"directory": ""}}
-        )
+        WellspringConfig.from_dict({"version": 1, "promptTemplates": {"directory": ""}})
 
 
 def test_config_rejects_unknown_theme() -> None:
@@ -138,31 +107,14 @@ def test_config_rejects_unknown_theme() -> None:
         WellspringConfig.from_dict({"version": 1, "ui": {"theme": "unknown"}})
 
 
-def test_config_migrates_legacy_theme_names() -> None:
-    assert (
-        WellspringConfig.from_dict({"version": 1, "ui": {"theme": "textual-dark"}}).ui.theme
-        == "obsidian-ink"
-    )
-    assert (
-        WellspringConfig.from_dict({"version": 1, "ui": {"theme": "nord"}}).ui.theme
-        == "sumi-jade"
-    )
-    assert (
-        WellspringConfig.from_dict({"version": 1, "ui": {"theme": "rose-pine-moon"}}).ui.theme
-        == "velvet-plum"
-    )
-
-
 def test_config_rejects_unknown_attachment_path_display() -> None:
     with pytest.raises(ValueError, match="fileSearch.pathDisplay"):
-        WellspringConfig.from_dict(
-            {"version": 1, "fileSearch": {"pathDisplay": "relative"}}
-        )
+        WellspringConfig.from_dict({"version": 1, "fileSearch": {"pathDisplay": "relative"}})
 
 
 def test_config_reload_reports_invalid_edits_without_replacing_them(tmp_path: Path) -> None:
-    path = tmp_path / "config.json"
-    invalid = '{"version": 1, "rewrite": '
+    path = tmp_path / "settings.js"
+    invalid = 'export default {"version": 1, "rewrite": '
     path.write_text(invalid, encoding="utf-8")
 
     with pytest.raises(ValueError):
@@ -175,8 +127,8 @@ def test_open_config_uses_detached_desktop_opener(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    path = tmp_path / "config.json"
-    path.write_text("{}", encoding="utf-8")
+    path = tmp_path / "settings.js"
+    path.write_text("export default {};", encoding="utf-8")
     opener = tmp_path / "xdg-open"
     opener.touch()
     popen = Mock()
@@ -192,98 +144,76 @@ def test_open_config_uses_detached_desktop_opener(
 
 
 def test_invalid_config_is_quarantined_and_replaced(tmp_path: Path) -> None:
-    path = tmp_path / "config.json"
-    path.write_text(
-        json.dumps(
-            {
-                "version": 1,
-                "rewrite": {
-                    "agents": [{"provider": "anthropic"}],
-                    "targetLanguages": ["English"],
-                    "prompt": "missing text placeholder",
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
+    path = tmp_path / "settings.js"
+    payload = {
+        "version": 1,
+        "rewrite": {
+            "targetLanguages": ["English"],
+            "prompt": "missing text placeholder",
+        },
+    }
+    path.write_text(f"export default {json.dumps(payload)};\n", encoding="utf-8")
 
     store = ConfigStore(path)
     config = store.load()
 
     assert config.rewrite.prompt == DEFAULT_REWRITE_PROMPT
-    assert store.recovered_path in list(tmp_path.glob("config.broken-*.json"))
+    assert store.recovered_path in list(tmp_path.glob("settings.broken-*.js"))
 
 
-def test_legacy_config_is_backed_up_before_api_migration(tmp_path: Path) -> None:
-    path = tmp_path / "config.json"
-    original = json.dumps({"rewrite": {"keepRpcWarm": True, "instructions": "Be concise"}})
-    path.write_text(original)
-    config = ConfigStore(path).load()
-    assert path.with_suffix(".pre-api.json").read_text() == original
-    assert config.rewrite.instructions == "Be concise"
-    assert json.loads(path.read_text())["rewrite"]["api"]["model"] == "deepseek-flash"
-    ConfigStore(path).load()
-    assert path.with_suffix(".pre-api.json").read_text() == original
-    assert path.stat().st_mode & 0o777 == 0o600
-
-
-@pytest.mark.parametrize("api", [
-    {"baseUrl": "not a URL"}, {"baseUrl": "http://example.com"},
-    {"baseUrl": "https://example.com:invalid"}, {"baseUrl": "https://example.com:99999"},
-    {"baseUrl": "https://exa mple.com"},
-    {"baseUrl": "https://user:secret@example.com"}, {"baseUrl": "https://example.com?key=x"},
-    {"model": ""}, {"apiKey": None}, {"apiKey": "key\nvalue"},
-    {"timeoutSeconds": -1}, {"timeoutSeconds": True}, {"timeoutSeconds": float("nan")},
-    {"maxOutputTokens": 0}, {"maxOutputTokens": 1.5}, {"maxOutputTokens": True},
-])
+@pytest.mark.parametrize(
+    "api",
+    [
+        {"baseUrl": "not a URL"},
+        {"baseUrl": "http://example.com"},
+        {"baseUrl": "https://example.com:invalid"},
+        {"baseUrl": "https://example.com:99999"},
+        {"baseUrl": "https://exa mple.com"},
+        {"baseUrl": "https://user:secret@example.com"},
+        {"baseUrl": "https://example.com?key=x"},
+        {"model": ""},
+        {"apiKey": None},
+        {"apiKey": "key\nvalue"},
+        {"timeoutSeconds": -1},
+        {"timeoutSeconds": True},
+        {"timeoutSeconds": float("nan")},
+        {"maxOutputTokens": 0},
+        {"maxOutputTokens": 1.5},
+        {"maxOutputTokens": True},
+    ],
+)
 def test_api_config_rejects_invalid_values(api: dict) -> None:
     with pytest.raises((TypeError, ValueError)):
         RewriteApiConfig.from_dict(api)
 
 
-@pytest.mark.parametrize("legacy_env", ["DEEPSEEK_API_KEY", "GHOSTWRITER_API_KEY"])
-def test_legacy_environment_variable_is_migrated_without_reading_it(
-    tmp_path: Path, legacy_env: str
-) -> None:
-    path = tmp_path / "config.json"
-    path.write_text(json.dumps({"rewrite": {"api": {"apiKeyEnv": legacy_env}}}))
-    config = ConfigStore(path).load()
-    assert config.rewrite.api.api_key_env == "WELLSPRING_API_KEY"
-    assert config.rewrite.api.api_key == ""
-    assert legacy_env not in path.read_text()
-
-
 def test_api_config_round_trip_and_secret_repr() -> None:
-    config = RewriteApiConfig.from_dict({
-        "baseUrl": "http://localhost:8080/v1/", "apiKey": "test-secret",
-    })
+    config = RewriteApiConfig.from_dict(
+        {"baseUrl": "http://localhost:8080/v1/", "apiKey": "test-secret"}
+    )
     assert config.base_url == "http://localhost:8080/v1"
     assert "test-secret" not in repr(config)
     assert RewriteApiConfig.from_dict(config.to_dict()) == config
 
 
 def test_file_search_scope_and_priority_settings_round_trip(tmp_path: Path) -> None:
-    path = tmp_path / "config.json"
-    path.write_text(
-        json.dumps(
-            {
-                "version": 1,
-                "fileSearch": {
-                    "searchRoots": ["~/code", "~/notes"],
-                    "priorityDirectories": ["src", "docs"],
-                    "excludePatterns": ["*.pyc", "*.min.js"],
-                    "excludePaths": ["~/Library"],
-                    "respectGitignore": True,
-                    "maxDepth": 6,
-                    "maxIndexedFiles": 5000,
-                    "indexer": "rg",
-                    "systemSearch": False,
-                    "systemSearchRoots": ["~/Documents"],
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
+    path = tmp_path / "settings.js"
+    payload = {
+        "version": 1,
+        "fileSearch": {
+            "searchRoots": ["~/code", "~/notes"],
+            "priorityDirectories": ["src", "docs"],
+            "excludePatterns": ["*.pyc", "*.min.js"],
+            "excludePaths": ["~/Library"],
+            "respectGitignore": True,
+            "maxDepth": 6,
+            "maxIndexedFiles": 5000,
+            "indexer": "rg",
+            "systemSearch": False,
+            "systemSearchRoots": ["~/Documents"],
+        },
+    }
+    path.write_text(f"export default {json.dumps(payload)};\n", encoding="utf-8")
 
     config = ConfigStore(path).load()
     search = config.file_search

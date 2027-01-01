@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import ClassVar, Literal
 
@@ -10,10 +11,74 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Checkbox, Input, Label, Select, Static, TextArea
 
-from wellspring.config import RewriteConfig
+from wellspring.config import RewriteApiConfig, RewriteConfig
+from wellspring.screens import SettingsPopup
 from wellspring.themes import build_text_area_theme, get_palette
 
 from .service import RewriteOptions
+
+
+class ApiSettingsScreen(SettingsPopup[None]):
+    BINDINGS: ClassVar[list[Binding]] = [
+        Binding("ctrl+enter", "save", "Save API settings", priority=True),
+    ]
+
+    def __init__(
+        self,
+        config: RewriteApiConfig,
+        save: Callable[[RewriteApiConfig], None],
+    ) -> None:
+        super().__init__("Rewrite API")
+        self.config = config
+        self.save_config = save
+
+    def compose_body(self) -> ComposeResult:
+        with VerticalScroll(classes="settings-body", can_focus=False):
+            yield Static(
+                "Chat Completions-compatible API for translation and tidying.",
+                classes="dialog-help",
+            )
+            yield Label("Base URL")
+            yield Input(self.config.base_url, id="api-base-url")
+            yield Label("Model")
+            yield Input(self.config.model, id="api-model")
+            yield Label("API key")
+            yield Input(self.config.api_key, password=True, id="api-key")
+            yield Static(
+                f"Blank uses {self.config.api_key_env or 'no environment variable'}. "
+                "A saved key is local plaintext, not encrypted.",
+                classes="dialog-help",
+                markup=False,
+            )
+            with Horizontal(classes="dialog-actions"):
+                yield Button(
+                    "Save",
+                    id="api-save",
+                    classes="tool-button primary-action",
+                    compact=True,
+                    flat=True,
+                )
+
+    def on_mount(self) -> None:
+        self.query_one("#api-key", Input).focus()
+
+    @on(Button.Pressed, "#api-save")
+    def action_save(self) -> None:
+        data = self.config.to_dict()
+        data.update(
+            {
+                "baseUrl": self.query_one("#api-base-url", Input).value,
+                "model": self.query_one("#api-model", Input).value,
+                "apiKey": self.query_one("#api-key", Input).value,
+            }
+        )
+        try:
+            config = RewriteApiConfig.from_dict(data)
+            self.save_config(config)
+        except (OSError, TypeError, ValueError) as error:
+            self.notify(f"Could not save API settings: {error}", severity="error")
+            return
+        self.dismiss()
 
 
 class RewriteConfigScreen(ModalScreen[RewriteOptions | None]):
